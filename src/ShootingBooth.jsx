@@ -19,11 +19,22 @@ const BOARD_UP = 0.385;
 const RELEASE = { x: 0.22, y: 2.3, z: 0.3 };
 const DRIBBLE = { x: 0.38, z: 0.7 };
 const LAUNCH = (52 * Math.PI) / 180;
-const CAM = { y: 1.75, z: -1.2 };
+const CAM = { y: 2.0, z: -2.0 };
 const now = () => performance.now() / 1000;
 const M_TO_FT = 3.28084;
-// Home spot: a regulation free throw, rim square to the shooter (rim centre 4.19 m past the line).
-const HOME = { x: 0, z: RELEASE.z + 4.19, yaw: 0 };
+// Official court markings, all in metres, measured from the rim centre or the baseline.
+// rimFromBase: baseline to rim centre · ftFromBase: baseline to the far edge of the free-throw line
+// laneW: full lane width · arc / corner: 3-point radius and corner distance · cornerLen: corner straight from the baseline
+// hashes: lane space marks measured from the baseline · width / length: full court
+const ft = (f, i = 0) => (f * 12 + i) * 0.0254;
+const COURTS = {
+  nba:  { label: 'NBA',  rimFromBase: ft(5, 3), ftFromBase: ft(19), laneW: ft(16), ftR: ft(6), arc: ft(23, 9), corner: ft(22), cornerLen: ft(14), ra: ft(4), hashes: [ft(7), ft(8), ft(11), ft(14)], width: ft(50), length: ft(94), cc: ft(6) },
+  ncaa: { label: 'NCAA', rimFromBase: ft(5, 3), ftFromBase: ft(19), laneW: ft(12), ftR: ft(6), arc: ft(22, 1.75), corner: ft(21, 8), cornerLen: ft(9, 10.5), ra: ft(4), hashes: [ft(7), ft(8), ft(11), ft(14)], width: ft(50), length: ft(94), cc: ft(6) },
+  hs:   { label: 'High School', rimFromBase: ft(5, 3), ftFromBase: ft(19), laneW: ft(12), ftR: ft(6), arc: ft(19, 9), corner: ft(19, 9), cornerLen: ft(5, 3), ra: 0, hashes: [ft(7), ft(8), ft(11), ft(14)], width: ft(50), length: ft(84), cc: ft(6) },
+  fiba: { label: 'FIBA', rimFromBase: 1.575, ftFromBase: 5.8, laneW: 4.9, ftR: 1.8, arc: 6.75, corner: 6.6, cornerLen: 2.99, ra: 1.25, hashes: [1.75, 1.85, 2.70, 3.55], width: 15, length: 28, cc: 1.8 },
+};
+const homeFor = (c) => ({ x: 0, z: RELEASE.z + (c.ftFromBase - c.rimFromBase), yaw: 0 });
+const HOME = homeFor(COURTS.nba);
 
 const speedFor = (d, h = RIM_Y - RELEASE.y) =>
   Math.sqrt((G * d * d) / (2 * Math.cos(LAUNCH) ** 2 * (d * Math.tan(LAUNCH) - h)));
@@ -89,6 +100,7 @@ export default function ShootingBooth({ active = true }) {
   const S = useRef(null); // the whole game state lives here (no re-render per frame)
 
   const [mode, setMode] = useState('still');
+  const [court, setCourt] = useState('nba');
   const [muted, setMuted] = useState(false);
   const [hud, setHud] = useState({ prompt: 'Tap to dribble', dist: 0, angle: 0, power: 0, phase: 'ready', dribbles: 0 });
   const [stats, setStats] = useState({ makes: 0, att: 0, streak: 0, best: 0, last: [] });
@@ -103,6 +115,7 @@ export default function ShootingBooth({ active = true }) {
       t: 0,
       mode: 'still',
       rim: { ...HOME },
+      court: COURTS.nba,
       from: null, to: null, glide: 1,
       phase: 'ready',          // ready → dribble → set → charge → flight → result
       dribbles: 0, dribT: 0, tapTimes: [],
@@ -116,8 +129,9 @@ export default function ShootingBooth({ active = true }) {
   useEffect(() => { window.__hdBooth = S.current; }, []);
   useEffect(() => {
     const s = S.current; s.mode = mode;
-    if (mode === 'still') { s.from = { ...s.rim }; s.to = { ...HOME }; s.glide = 0; }
-  }, [mode]);
+    s.court = COURTS[court];
+    if (mode === 'still') { s.from = { ...s.rim }; s.to = homeFor(s.court); s.glide = 0; }
+  }, [mode, court]);
   useEffect(() => { soundOn.current = !muted; }, [muted]);
 
   // ---------- rim motion ----------
@@ -327,7 +341,7 @@ export default function ShootingBooth({ active = true }) {
     const ro = new ResizeObserver(resize); ro.observe(wrap);
 
     const P = (x, y, z) => {
-      const f = H * 0.9, zc = Math.max(0.05, z - CAM.z);
+      const f = H * 0.82, zc = Math.max(0.05, z - CAM.z);
       return { x: W / 2 + (f * x) / zc, y: H * 0.45 - (f * (y - CAM.y)) / zc, s: f / zc };
     };
 
@@ -359,43 +373,76 @@ export default function ShootingBooth({ active = true }) {
       ctx.strokeStyle = 'rgba(148,163,184,0.18)'; ctx.lineWidth = 1;
       for (let fx = -14; fx <= 14; fx += 1.2) { const a = P(fx, 0, 14), b2 = P(fx, 3.6, 14); ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b2.x, b2.y); ctx.stroke(); }
       const ft = P(-14, 3.6, 14), ft2 = P(14, 3.6, 14); ctx.beginPath(); ctx.moveTo(ft.x, ft.y); ctx.lineTo(ft2.x, ft2.y); ctx.stroke();
-      // the half court, laid out from the rim so the lines move and turn with it
+      // the court, laid out from the rim to the chosen standard so the lines move and turn with it
       {
-        const r0 = s.rim;
+        const r0 = s.rim, C = s.court;
         const nx = Math.sin(r0.yaw), nz = Math.cos(r0.yaw);   // rim → baseline
         const ux = Math.cos(r0.yaw), uz = -Math.sin(r0.yaw);  // along the baseline
-        const at = (fwd, side) => ({ x: r0.x - nx * fwd + ux * side, z: r0.z - nz * fwd + uz * side }); // fwd = toward the shooter
-        const line = (pts, color, width) => {
-          ctx.strokeStyle = color; ctx.lineWidth = width; ctx.beginPath();
+        // fb = distance from the baseline toward half court, side = left/right of the rim's centre line
+        const at = (fb, side) => { const f = fb - C.rimFromBase; return { x: r0.x - nx * f + ux * side, z: r0.z - nz * f + uz * side }; };
+        const NEAR = CAM.z + 0.35;
+        const path = (pts, close) => {
           let on = false;
           pts.forEach((q) => {
-            if (q.z < CAM.z + 0.4) { on = false; return; }
+            if (q.z < NEAR) { on = false; return; }
             const pp = P(q.x, 0, q.z);
             if (!on) { ctx.moveTo(pp.x, pp.y); on = true; } else ctx.lineTo(pp.x, pp.y);
           });
-          ctx.stroke();
+          if (close) ctx.closePath();
         };
-        const arc = (cf, r, a0, a1, n = 40) => Array.from({ length: n + 1 }, (_, i) => { const t = a0 + (a1 - a0) * (i / n); return at(cf + Math.cos(t) * r, Math.sin(t) * r); });
-        const BASE = -1.6, FT = 4.19, LANE = 2.44;
-        // paint
-        const lane = [at(BASE, -LANE), at(FT, -LANE), at(FT, LANE), at(BASE, LANE)];
-        if (lane.every(q => q.z > CAM.z + 0.4)) {
-          ctx.fillStyle = 'rgba(194,65,12,0.16)'; ctx.beginPath();
-          lane.forEach((q, i) => { const pp = P(q.x, 0, q.z); i ? ctx.lineTo(pp.x, pp.y) : ctx.moveTo(pp.x, pp.y); });
+        const stroke = (pts, color, width, dash) => { ctx.strokeStyle = color; ctx.lineWidth = width; if (dash) ctx.setLineDash(dash); ctx.beginPath(); path(pts); ctx.stroke(); ctx.setLineDash([]); };
+        // clip a polygon to the near plane so big shapes (the whole court) fill correctly
+        const clipFill = (pts, color) => {
+          const out = [];
+          for (let i = 0; i < pts.length; i++) {
+            const a1 = pts[i], b1 = pts[(i + 1) % pts.length];
+            if (a1.z >= NEAR) out.push(a1);
+            if ((a1.z >= NEAR) !== (b1.z >= NEAR)) { const t = (NEAR - a1.z) / (b1.z - a1.z); out.push({ x: a1.x + (b1.x - a1.x) * t, z: NEAR }); }
+          }
+          if (out.length < 3) return;
+          ctx.fillStyle = color; ctx.beginPath();
+          out.forEach((q, i) => { const pp = P(q.x, 0, q.z); i ? ctx.lineTo(pp.x, pp.y) : ctx.moveTo(pp.x, pp.y); });
           ctx.closePath(); ctx.fill();
-        }
-        const white = 'rgba(226,232,240,0.55)';
-        line([at(BASE, -7.6), at(BASE, 7.6)], white, 2);                          // baseline
-        line(lane.concat([lane[0]]), white, 2);                                  // lane
-        line(arc(FT, 1.8, -Math.PI / 2, Math.PI / 2), white, 2);                 // free-throw circle
-        line(arc(0, 1.22, -Math.PI / 2, Math.PI / 2, 20), 'rgba(226,232,240,0.3)', 1.5); // restricted area
-        // three-point line: straight corners, then the arc
-        const corner = 6.71, R3 = 7.24, a3 = Math.acos(corner / R3);
-        const cornerFwd = Math.sin(a3) * R3;
-        const pts3 = [at(BASE, -corner)];
-        for (let i = 0; i <= 60; i++) { const t = -Math.PI / 2 + a3 + (Math.PI - 2 * a3) * (i / 60); pts3.push(at(Math.cos(t) * R3, Math.sin(t) * R3)); }
-        pts3.push(at(BASE, corner));
-        line(pts3, 'rgba(249,115,22,0.75)', 2);
+        };
+        const circ = (fb0, r, t0, t1, n = 48) => Array.from({ length: n + 1 }, (_, i) => { const t = t0 + (t1 - t0) * (i / n); return at(fb0 + Math.cos(t) * r, Math.sin(t) * r); });
+        const HW = C.width / 2, HALF = C.length / 2, LW = C.laneW / 2;
+        const LINE = 'rgba(241,245,249,0.8)', THIN = 2;
+
+        // playing surface and paint
+        clipFill([at(0, -HW), at(HALF, -HW), at(HALF, HW), at(0, HW)], '#1d4a5c');
+        clipFill([at(0, -LW), at(C.ftFromBase, -LW), at(C.ftFromBase, LW), at(0, LW)], '#9a3412');
+        // inside the 3-point line, a touch lighter
+        const a3 = Math.asin(Math.min(1, C.corner / C.arc));
+        const fbCorner = C.rimFromBase + Math.cos(a3) * C.arc;
+        const three = [at(0, -C.corner), at(fbCorner, -C.corner)]
+          .concat(circ(C.rimFromBase, C.arc, -a3, a3, 64))
+          .concat([at(fbCorner, C.corner), at(0, C.corner)]);
+        clipFill(three, 'rgba(255,255,255,0.05)');
+
+        // boundary, half-court line, centre circle
+        stroke([at(0, -HW), at(0, HW)], LINE, THIN);
+        stroke([at(0, -HW), at(HALF, -HW)], LINE, THIN);
+        stroke([at(0, HW), at(HALF, HW)], LINE, THIN);
+        stroke([at(HALF, -HW), at(HALF, HW)], LINE, THIN);
+        stroke(circ(HALF, C.cc, Math.PI / 2, Math.PI * 1.5), LINE, THIN);
+
+        // lane, free-throw line and circle (dashed half inside the lane)
+        stroke([at(0, -LW), at(C.ftFromBase, -LW), at(C.ftFromBase, LW), at(0, LW)], LINE, THIN);
+        stroke(circ(C.ftFromBase, C.ftR, -Math.PI / 2, Math.PI / 2), LINE, THIN);
+        stroke(circ(C.ftFromBase, C.ftR, Math.PI / 2, Math.PI * 1.5), LINE, THIN, [8, 8]);
+        // lane space marks (both sides, 6 in / 15 cm outward)
+        const HM = 0.1524;
+        C.hashes.forEach((h, i) => {
+          [-1, 1].forEach((sd) => {
+            if (i === 0) { // the block: a filled rectangle between the first two marks
+              clipFill([at(C.hashes[0], sd * LW), at(C.hashes[1], sd * LW), at(C.hashes[1], sd * (LW + HM)), at(C.hashes[0], sd * (LW + HM))], LINE);
+            } else if (i > 1) stroke([at(h, sd * LW), at(h, sd * (LW + HM))], LINE, THIN);
+          });
+        });
+        // restricted area
+        if (C.ra) stroke([at(C.rimFromBase - 0.3, -C.ra)].concat(circ(C.rimFromBase, C.ra, -Math.PI / 2, Math.PI / 2, 24)).concat([at(C.rimFromBase - 0.3, C.ra)]), LINE, THIN);
+        // three-point line
+        stroke(three, LINE, THIN);
       }
 
       // hoop
@@ -414,7 +461,7 @@ export default function ShootingBooth({ active = true }) {
       ctx.fillStyle = 'rgba(241,245,249,0.16)'; ctx.strokeStyle = 'rgba(241,245,249,0.85)'; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.moveTo(c1.x, c1.y); ctx.lineTo(c2.x, c2.y); ctx.lineTo(c3.x, c3.y); ctx.lineTo(c4.x, c4.y); ctx.closePath(); ctx.fill(); ctx.stroke();
       // shooter's square
-      const sq = (a, b2) => P(B.x + U.x * a * 0.305, RIM_Y + 0.15 + b2 * 0.225, B.z + U.z * a * 0.305);
+      const sq = (a, b2) => P(B.x + U.x * a * 0.305, RIM_Y + b2 * 0.2286, B.z + U.z * a * 0.305);
       const s1 = sq(-1, 2), s2 = sq(1, 2), s3 = sq(1, 0), s4 = sq(-1, 0);
       ctx.strokeStyle = 'rgba(249,115,22,0.9)'; ctx.beginPath(); ctx.moveTo(s1.x, s1.y); ctx.lineTo(s2.x, s2.y); ctx.lineTo(s3.x, s3.y); ctx.lineTo(s4.x, s4.y); ctx.closePath(); ctx.stroke();
 
@@ -543,6 +590,15 @@ export default function ShootingBooth({ active = true }) {
             {m.label}<span className="hidden sm:inline font-normal opacity-80"> · {m.note}</span>
           </button>
         ))}
+      </div>
+
+      <div className="flex items-center gap-2 text-xs">
+        <span className="text-slate-500 font-bold tracking-widest">COURT</span>
+        <div className="flex gap-1 flex-wrap">
+          {Object.entries(COURTS).map(([k, c]) => (
+            <button key={k} onClick={() => setCourt(k)} className={`px-3 py-1.5 rounded-lg font-bold border transition-colors ${court === k ? 'bg-slate-100 text-slate-900 border-slate-100' : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-slate-200'}`}>{c.label}</button>
+          ))}
+        </div>
       </div>
 
       <div ref={wrapRef} className="relative rounded-2xl overflow-hidden border border-slate-800 shadow-2xl select-none touch-none bg-slate-950">
