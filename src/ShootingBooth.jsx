@@ -318,12 +318,17 @@ function buildWorld(W) {
     const A = W.spine ? W.spine[0] : null, B = W.spine ? W.spine[1] : null;
     const near = (x, y) => { if (!A) return 999; const ax = B[0] - A[0], ay = B[1] - A[1], t = Math.max(0, Math.min(1, ((x - A[0]) * ax + (y - A[1]) * ay) / (ax * ax + ay * ay))); return Math.hypot(x - A[0] - ax * t, y - A[1] - ay * t); };
     for (const b of W.prisms) {
-      const pal = PAL[b.k] || PAL.stone, col = pal[Math.floor(b.v * pal.length) % pal.length], rgb = hexRgb(col);
+      const pal = PAL[b.k] || PAL.stone, col = pal[Math.floor(b.v * pal.length) % pal.length];
+      // a facade skin where the world has them: its average colour stands in at a distance
+      const skin = W.skinFor ? W.skinFor(b) : null, F = skin && W.facades[skin];
+      const rgb = F ? F.avg.map((v) => Math.round(v * (0.9 + 0.2 * ((b.v * 7.3) % 1)))) : hexRgb(col);
       const y0 = b.b || 0, y1 = b.h, p = b.p;
+      let run = ((b.v * 13.7) % 1) * 40;   // metres round the footprint, so the skin carries on round each corner
       for (let i = 0; i < p.length; i++) {
         const a = p[i], c = p[(i + 1) % p.length], L = Math.hypot(c[0] - a[0], c[1] - a[1]) || 1;
         const mx = (a[0] + c[0]) / 2, my = (a[1] + c[1]) / 2;
-        faces.push({ pts: [[a[0], a[1], y0], [c[0], c[1], y0], [c[0], c[1], y1], [a[0], a[1], y1]], nrm: [(c[1] - a[1]) / L, -(c[0] - a[0]) / L, 0], rgb, glass: b.k === 'glass', glow: Math.exp(-near(mx, my) / 45) });
+        faces.push({ pts: [[a[0], a[1], y0], [c[0], c[1], y0], [c[0], c[1], y1], [a[0], a[1], y1]], nrm: [(c[1] - a[1]) / L, -(c[0] - a[0]) / L, 0], rgb, glass: b.k === 'glass', glow: Math.exp(-near(mx, my) / 45), skin: F ? skin : null, s0: run, len: L });
+        run += L;
       }
       faces.push({ pts: p.map((q) => [q[0], q[1], y1]), nrm: [0, 0, 1], rgb: rgb.map((v) => Math.round(v * 0.8)), roof: true });
     }
@@ -338,6 +343,69 @@ function buildWorld(W) {
   });
   return faces;
 }
+// ---- traffic for the city worlds: boxes for bodies and cabins, moving along the street centre lines ----
+const boxFaces = (e, n, hx, hy, L, Wd, y0, y1, rgb, topRgb, out) => {
+  const rx = hy, ry = -hx, c = [[-L / 2, -Wd / 2], [L / 2, -Wd / 2], [L / 2, Wd / 2], [-L / 2, Wd / 2]].map(([f, r]) => [e + hx * f + rx * r, n + hy * f + ry * r]);
+  // counter-clockwise seen from above, so each edge's outward normal is (dy, -dx)
+  const ccw = ((c[1][0] - c[0][0]) * (c[2][1] - c[0][1]) - (c[1][1] - c[0][1]) * (c[2][0] - c[0][0])) > 0 ? c : c.slice().reverse();
+  for (let i = 0; i < 4; i++) {
+    const a = ccw[i], b = ccw[(i + 1) % 4], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    out.push({ pts: [[a[0], a[1], y0], [b[0], b[1], y0], [b[0], b[1], y1], [a[0], a[1], y1]], nrm: [(b[1] - a[1]) / l, -(b[0] - a[0]) / l, 0], rgb });
+  }
+  out.push({ pts: ccw.map((q) => [q[0], q[1], y1]), nrm: [0, 0, 1], rgb: topRgb || rgb });
+  return out;
+};
+const carFaces = (e, n, hx, hy, car) => {
+  const out = [];
+  out.push({ pts: [[-car.L / 2 - 0.3, -1.1], [car.L / 2 + 0.3, -1.1], [car.L / 2 + 0.3, 1.1], [-car.L / 2 - 0.3, 1.1]].map(([f, r]) => [e + hx * f + hy * r, n + hy * f - hx * r, 0.02]), nrm: [0, 0, 1], band: 'rgba(0,0,0,0.38)' });
+  if (car.bus) {
+    boxFaces(e, n, hx, hy, car.L, 2.5, 0.35, 3.1, car.rgb, null, out);
+    boxFaces(e, n, hx, hy, car.L - 1, 2.54, 1.5, 2.6, [34, 40, 50], [34, 40, 50], out);
+  } else {
+    boxFaces(e, n, hx, hy, car.L, 1.85, 0.28, 0.95, car.rgb, null, out);
+    boxFaces(e - hx * 0.25, n - hy * 0.25, hx, hy, car.L * 0.52, 1.66, 0.95, car.suv ? 1.6 : 1.42, [36, 42, 52], car.rgb, out);
+    if (car.taxi) boxFaces(e - hx * 0.25, n - hy * 0.25, hx, hy, 0.5, 0.9, car.suv ? 1.6 : 1.42, (car.suv ? 1.6 : 1.42) + 0.16, [250, 250, 236], null, out);
+  }
+  return out;
+};
+const buildTraffic = (Wd) => {
+  let seed = 11; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const PAINT = [[18, 18, 20], [232, 232, 234], [120, 124, 130], [36, 56, 104], [146, 24, 24], [60, 60, 64], [190, 190, 196]];
+  const cars = [];
+  for (const rd of Wd.roads) {
+    if (rd.plaza || rd.closed || Math.min(...rd.p.map((q) => Math.hypot(q[0], q[1]))) > 420) continue;
+    const cum = [0]; for (let i = 1; i < rd.p.length; i++) cum.push(cum[i - 1] + Math.hypot(rd.p[i][0] - rd.p[i - 1][0], rd.p[i][1] - rd.p[i - 1][1]));
+    const len = cum[cum.length - 1]; if (len < 20) continue;
+    const lanes = rd.w >= 16 ? [-0.32, -0.12, 0.12, 0.32] : [-0.2, 0.2];
+    for (const lf of lanes) {
+      const dir = lf > 0 ? 1 : -1, v = 4 + rnd() * 7;
+      for (let k = 0, nC = Math.floor((len / 24) * (0.35 + rnd() * 0.45)); k < nC; k++) {
+        const bus = rnd() < 0.05, taxi = !bus && rnd() < 0.45, suv = !bus && !taxi && rnd() < 0.4;
+        cars.push({ pts: rd.p, cum, len, dir, lane: Math.abs(lf) * rd.w, v, s0: rnd() * len * 7, L: bus ? 12 : suv ? 5 : 4.7, bus, taxi, suv, rgb: bus ? [222, 226, 232] : taxi ? [246, 188, 12] : PAINT[Math.floor(rnd() * PAINT.length)] });
+      }
+    }
+  }
+  return cars;
+};
+// a building's shadow on the ground: the hull of its footprint and the footprint thrown away from the sun
+const shadowHulls = (Wd, az, el) => {
+  const A = (az * Math.PI) / 180, k = 1 / Math.tan((Math.max(1.5, el) * Math.PI) / 180), dx = -Math.sin(A), dy = -Math.cos(A);
+  const hull = (P0) => {
+    const p = P0.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]); if (p.length < 3) return p;
+    const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    const lo = [], up = [];
+    for (const q of p) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+    for (let i = p.length - 1; i >= 0; i--) { const q = p[i]; while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
+    return lo.slice(0, -1).concat(up.slice(0, -1));
+  };
+  const out = [];
+  for (const b of Wd.prisms) {
+    const c = b.p[0]; if (Math.hypot(c[0], c[1]) > 650) continue;
+    const L = Math.min(800, b.h * k);
+    out.push(hull(b.p.concat(b.p.map((q) => [q[0] + dx * L, q[1] + dy * L]))));
+  }
+  return out;
+};
 const shadeHex = (hex, k) => { const [r, g, b] = hexRgb(hex); const c = (v) => Math.round(Math.min(255, v * k)).toString(16).padStart(2, '0'); return `#${c(r)}${c(g)}${c(b)}`; };
 const shade = (hex, k) => { const n = parseInt(hex.slice(1), 16); const c = (v) => Math.round(Math.min(255, v * k)).toString(16).padStart(2, '0'); return `#${c(n >> 16)}${c((n >> 8) & 255)}${c(n & 255)}`; };
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -489,6 +557,9 @@ export default function ShootingBooth({ active = true }) {
     if (sc.sky) load(`sky:${sc.sky}`, sc.sky);
     if (sc.active) ['booth/mall/sky-afternoon.jpg', 'booth/mall/sky-sunset.jpg'].forEach((f) => load(`sky:${f}`, f));
     if (sc.world && sc.world.elmSprites) sc.world.elmSprites.forEach((f, i) => load(`elm:${i}`, f));
+    if (sc.world && sc.world.crowdSprites) sc.world.crowdSprites.forEach((c, i) => load(`crowd:${i}`, c.src));
+    if (sc.world && sc.world.facades) Object.keys(sc.world.facades).forEach((k) => { load(`fac:${k}`, `booth/tsq/fac/${k}.webp`); load(`facn:${k}`, `booth/tsq/fac/${k}-night.webp`); });
+    if (sc.world && sc.world.ads) sc.world.ads.forEach((a) => load(`ad:${a.k}`, `booth/tsq/ads/${a.k}.jpg`));
     if (sc.ports) sc.ports.forEach((pt) => load(`port:${pt.key}`, `booth/cruise/${pt.key}.jpg`));
   }, [scene]);
   useEffect(() => {
@@ -789,11 +860,11 @@ export default function ShootingBooth({ active = true }) {
     const worldCache = new Map();
     // painted elms, tinted per scene and per distance band (haze and evening light), cached
     const tintCache = new Map();
-    const tintedElm = (sc, i, band, hazeRGB, hk, gain) => {
-      const key = `${sc.label}|${i}|${band}|${Math.round(gain * 20)}|${hazeRGB.map((v) => v >> 4).join(',')}`;
-      if (tintCache.size > 400) tintCache.clear();
+    const tintedElm = (sc, i, band, hazeRGB, hk, gain, pre = 'elm') => {
+      const key = `${pre}|${sc.label}|${i}|${band}|${Math.round(gain * 20)}|${hazeRGB.map((v) => v >> 4).join(',')}`;
+      if (tintCache.size > 600) tintCache.clear();
       if (tintCache.has(key)) return tintCache.get(key);
-      const src = imgs.current[`elm:${i}`]; if (!src) return null;
+      const src = imgs.current[`${pre}:${i}`]; if (!src) return null;
       const c = document.createElement('canvas'); c.width = src.width; c.height = src.height;
       const x = c.getContext('2d'); x.drawImage(src, 0, 0);
       x.globalCompositeOperation = 'source-atop';
@@ -801,7 +872,53 @@ export default function ShootingBooth({ active = true }) {
       x.fillStyle = `rgba(${hazeRGB.join(',')},${hk})`; x.fillRect(0, 0, c.width, c.height);
       tintCache.set(key, c); return c;
     };
-    // ---- the screens of Times Square: Hoop Dreams on every one (no one's advertising) ----
+    // ---- facade skins as repeating patterns, mapped onto each wall strip by strip (narrow strips keep the perspective true) ----
+    const patCache = new Map(), MAT = new DOMMatrix();
+    const facPat = (key) => {
+      if (patCache.has(key)) return patCache.get(key);
+      const im = imgs.current[key]; if (!im) return null;
+      const pt = ctx.createPattern(im, 'repeat'); patCache.set(key, pt); return pt;
+    };
+    // draw one skin over a wall: A wall from world corner a to b, y0..y1, starting s0 metres into the skin
+    const skinWall = (pat, im, F, ta, tb, y0, y1, s0, len, NEARP) => {
+      const za = ta[2] - CAM.z, zb = tb[2] - CAM.z;
+      let u0 = 0, u1 = 1;
+      if (za < NEARP) u0 = (NEARP - za) / (zb - za);
+      if (zb < NEARP) u1 = (NEARP - za) / (zb - za);
+      if (!(u1 > u0)) return;
+      const q = (u) => [ta[0] + (tb[0] - ta[0]) * u, ta[2] + (tb[2] - ta[2]) * u];
+      const qa = q(u0), qb = q(u1), pa = P(qa[0], y1, qa[1]), pb = P(qb[0], y1, qb[1]);
+      const n = Math.max(1, Math.min(16, Math.ceil(Math.abs(pb.x - pa.x) / 44)));
+      const kx = im.width / F.tw, ky = im.height / F.th, Yt = -y1 * ky, Yb = -y0 * ky;
+      ctx.fillStyle = pat;
+      for (let i = 0; i < n; i++) {
+        const ua = u0 + (u1 - u0) * (i / n), ub = u0 + (u1 - u0) * ((i + 1) / n);
+        const ca = q(ua), cb = q(ub);
+        const A = P(ca[0], y1, ca[1]), B = P(cb[0], y1, cb[1]), C = P(ca[0], y0, ca[1]), D = P(cb[0], y0, cb[1]);
+        const Xa = (s0 + ua * len) * kx, Xb = (s0 + ub * len) * kx, dX = Xb - Xa, dY = Yb - Yt;
+        MAT.a = (B.x - A.x) / dX; MAT.b = (B.y - A.y) / dX; MAT.c = (C.x - A.x) / dY; MAT.d = (C.y - A.y) / dY;
+        MAT.e = A.x - MAT.a * Xa - MAT.c * Yt; MAT.f = A.y - MAT.b * Xa - MAT.d * Yt;
+        pat.setTransform(MAT);
+        ctx.beginPath(); ctx.moveTo(A.x - 0.3, A.y); ctx.lineTo(B.x + 0.3, B.y); ctx.lineTo(D.x + 0.3, D.y); ctx.lineTo(C.x - 0.3, C.y); ctx.closePath(); ctx.fill();
+      }
+    };
+    // a person (or a little group) from the crowd: a painted sprite standing on its own spot, hopping when the crowd cheers
+    const drawMan = (it, mc) => {
+      const p = it.man, spr = mc.sprites[p.i];
+      const bandD = [25, 60, 140, 400], band = bandD.findIndex((d) => it.d < d) < 0 ? 3 : bandD.findIndex((d) => it.d < d);
+      const hk = 1 - Math.exp(-bandD[band] * 0.6 / 4200);
+      const img = tintedElm(mc.sc, p.i, band, mc.HAZE, hk, mc.gain, 'crowd'); if (!img) return;
+      const base = P(it.b[0], 0, it.b[2]);
+      let hop = 0;
+      if (p.fan && it.fx >= 0 && spr.cheer) hop = Math.max(0, Math.sin(it.fx * 9 + p.sway)) * 0.25 * (1 - it.fx / 2.6);
+      const dh = base.s * spr.m * 1.02, dw = dh * spr.aspect;
+      if (dh < 1.5) return;
+      ctx.fillStyle = `rgba(0,0,0,${0.22 * mc.gain})`; ctx.beginPath(); ctx.ellipse(base.x, base.y, dw * 0.42, Math.max(0.6, dh * 0.03), 0, 0, Math.PI * 2); ctx.fill();
+      ctx.save(); ctx.translate(base.x, base.y - hop * base.s);
+      if (p.flip) ctx.scale(-1, 1);
+      ctx.drawImage(img, -dw / 2, -dh, dw, dh); ctx.restore();
+    };
+    // ---- the screens of Times Square: Hoop Dreams and invented products (no one's real advertising) ----
     const SW = 320, SH = 160;
     const screensC = Array.from({ length: 7 }, () => { const c = document.createElement('canvas'); c.width = SW; c.height = SH; return c; });
     let screensT = -1;
@@ -854,6 +971,35 @@ export default function ShootingBooth({ active = true }) {
         }
         x.restore();
       });
+    };
+
+    // the screens' programme: Gemini's invented ads, and the booth's own live screens (2:1)
+    const LIVE_AVG = { 0: [150, 70, 150], 1: [24, 34, 46], 2: [44, 44, 56], 4: [70, 56, 14], 5: [30, 50, 90], 6: [30, 30, 46] };
+    const screenLive = (i) => ({ img: screensC[i], avg: LIVE_AVG[i] });
+    const poolCache = new Map();
+    const screenPool = (ta) => {
+      const key = Math.round(Math.log(ta) * 8); if (poolCache.has(key)) return poolCache.get(key).filter((c) => c.img);
+      const W0 = SCENES[sceneRef.current].world, list = [];
+      (W0.ads || []).forEach((a) => { if (Math.abs(Math.log(a.a / ta)) < 0.62) list.push({ get img() { return imgs.current[`ad:${a.k}`]; }, avg: a.avg }); });
+      if (Math.abs(Math.log(2 / ta)) < 0.62) [1, 2, 5, 6].forEach((i) => list.push(screenLive(i)));
+      if (!list.length) (W0.ads || []).forEach((a) => list.push({ get img() { return imgs.current[`ad:${a.k}`]; }, avg: a.avg }));
+      poolCache.set(key, list); return list.filter((c) => c.img);
+    };
+    // one picture across part of a screen (u0..u1 of its width), cropped to fill, drawn in narrow strips so the perspective holds
+    const screenTile = (c, cq, u0, u1, ta, alpha) => {
+      const im = c.img; if (!im || !im.width) return;
+      let sx = 0, sy = 0, sw = im.width, sh = im.height;
+      if (sw / sh > ta) { sw = sh * ta; sx = (im.width - sw) / 2; } else { sh = sw / ta; sy = (im.height - sh) / 2; }
+      const [TL, TR, BR, BL] = cq, lerp = (a, b, u) => [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u];
+      const pa = P(...lerp(TL, TR, u0)), pb = P(...lerp(TL, TR, u1)), n = Math.max(1, Math.min(24, Math.ceil(Math.abs(pb.x - pa.x) / 26)));
+      ctx.globalAlpha = alpha;
+      for (let i = 0; i < n; i++) {
+        const ua = u0 + (u1 - u0) * (i / n), ub = u0 + (u1 - u0) * ((i + 1) / n);
+        const A = P(...lerp(TL, TR, ua)), B = P(...lerp(TL, TR, ub)), C = P(...lerp(BL, BR, ua));
+        ctx.save(); ctx.transform(B.x - A.x, B.y - A.y, C.x - A.x, C.y - A.y, A.x, A.y);
+        const x0 = sx + sw * (i / n); ctx.drawImage(im, x0, sy, Math.min(sw / n + 0.5, im.width - x0), sh, 0, 0, 1.01, 1); ctx.restore();
+      }
+      ctx.globalAlpha = 1;
     };
 
     // the flight: in over the trees, a flare, set down on the grass, idle, spin up, lift and go — about a minute
@@ -911,6 +1057,9 @@ export default function ShootingBooth({ active = true }) {
       const sunA = (sun.az * Math.PI) / 180, sunE = (sun.el * Math.PI) / 180;
       const L = [Math.sin(sunA) * Math.cos(sunE), Math.cos(sunA) * Math.cos(sunE), Math.sin(sunE)];
       const HAZE = pal ? mixC(pal.band, pal.low, 0.3) : (sc.haze || [214, 222, 230]);
+      // the colour of the light on the walls: white at noon, warm as the sun gets low, a little magenta from the signs at night
+      const gGain = Wd.screens ? Math.max(gain, 0.46 + 0.1 * night) : gain;   // Times Square is never dark: the signs light the street
+      const skinLight = s.skyNow ? mixC(mixC([255, 252, 246], [255, 192, 146], 1 - smooth(2, 20, s.skyNow.alt)), [255, 214, 236], night * 0.6) : [255, 250, 244];
       const haze = (rgb, d) => { const k = 1 - Math.exp(-d / 4200); return rgb.map((c, i) => Math.round(c + (HAZE[i] - c) * k)); };
       const NEAR = 0.6;
 
@@ -941,8 +1090,15 @@ export default function ShootingBooth({ active = true }) {
         // stars
         if (night > 0.05) {
           ctx.fillStyle = '#fff';
-          for (const st of STARS) { ctx.globalAlpha = night * st.m; ctx.fillRect(st.u * W, st.v * yH * 0.85, 1.4, 1.4); }
+          const sk = Wd.screens ? 0.15 : 1;
+          for (const st of STARS) { ctx.globalAlpha = night * st.m * sk; ctx.fillRect(st.u * W, st.v * yH * 0.85, 1.4, 1.4); }
           ctx.globalAlpha = 1;
+          // over Midtown the night sky glows: the city's light on the haze, rose at the horizon
+          if (Wd.screens) {
+            const lp = ctx.createLinearGradient(0, yH * 0.1, 0, yH);
+            lp.addColorStop(0, 'rgba(90,50,120,0)'); lp.addColorStop(0.55, `rgba(120,64,130,${(0.32 * night).toFixed(3)})`); lp.addColorStop(1, `rgba(236,130,96,${(0.5 * night).toFixed(3)})`);
+            ctx.fillStyle = lp; ctx.fillRect(0, 0, W, yH + 1);
+          }
         }
         // the sun itself, warming and swelling as it nears the horizon
         if (sunOn && alt > -1.5) {
@@ -966,7 +1122,7 @@ export default function ShootingBooth({ active = true }) {
       // the grass, fading into haze at the horizon
       const gg = ctx.createLinearGradient(0, yH, 0, H);
       if (pal) {
-        const gr = (c) => `rgb(${c.map((v) => Math.round(v * gain)).join(',')})`;
+        const gr = (c) => `rgb(${c.map((v) => Math.round(v * gGain)).join(',')})`;
         const gf = Wd.ground ? Wd.ground.far : [110, 145, 73], gn = Wd.ground ? Wd.ground.near : [93, 138, 60];
         gg.addColorStop(0, `rgb(${HAZE.join(',')})`); gg.addColorStop(0.08, gr(gf)); gg.addColorStop(1, gr(gn));
       } else { gg.addColorStop(0, sc.grass ? sc.grass[0] : '#a9b79a'); gg.addColorStop(0.08, sc.grass ? sc.grass[1] : '#6e9149'); gg.addColorStop(1, sc.oob); }
@@ -990,9 +1146,9 @@ export default function ShootingBooth({ active = true }) {
       // mowing stripes down the central panel, the gravel walks, the Reflecting Pool
       if (Wd.walks) for (let k = -6; k < 6; k++) if (k % 2 === 0) { const n0 = off.n + k * 7; groundPoly([[-3200, n0], [3200, n0], [3200, n0 + 7], [-3200, n0 + 7]], 'rgba(255,255,255,0.05)'); }
       // streets and plazas: asphalt along each street's centre line, paving in the plazas
-      if (Wd.plazas) Wd.plazas.forEach((pz) => groundPoly(pz, `rgba(${Math.round(176 * gain)},${Math.round(170 * gain)},${Math.round(160 * gain)},0.9)`));
+      if (Wd.plazas) Wd.plazas.forEach((pz) => groundPoly(pz, `rgba(${Math.round(128 * gGain)},${Math.round(124 * gGain)},${Math.round(122 * gGain)},0.95)`));
       if (Wd.roads) Wd.roads.forEach((rd) => {
-        const col = rd.plaza ? `rgba(${Math.round(170 * gain)},${Math.round(164 * gain)},${Math.round(154 * gain)},0.95)` : `rgba(${Math.round(58 * gain)},${Math.round(60 * gain)},${Math.round(64 * gain)},0.97)`;
+        const col = rd.plaza || rd.closed ? `rgba(${Math.round(124 * gGain)},${Math.round(120 * gGain)},${Math.round(118 * gGain)},0.97)` : `rgba(${Math.round(52 * gGain)},${Math.round(54 * gGain)},${Math.round(58 * gGain)},0.97)`;
         for (let i = 0; i < rd.p.length - 1; i++) {
           const a = rd.p[i], b = rd.p[i + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, ox = (-(b[1] - a[1]) / L) * rd.w / 2, oy = ((b[0] - a[0]) / L) * rd.w / 2;
           groundPoly([[a[0] + ox, a[1] + oy], [b[0] + ox, b[1] + oy], [b[0] - ox, b[1] - oy], [a[0] - ox, a[1] - oy]], col);
@@ -1000,6 +1156,28 @@ export default function ShootingBooth({ active = true }) {
       });
       (Wd.walks || []).forEach((wk) => groundPoly([[-200, wk.n - wk.w / 2], [1500, wk.n - wk.w / 2], [1500, wk.n + wk.w / 2], [-200, wk.n + wk.w / 2]], wk.col || 'rgba(214,201,170,0.75)'));
       Wd.places.forEach((pl) => { if (pl.flat) { const f = pl.flat; groundPoly([[pl.e - f.w / 2, pl.n - f.d / 2], [pl.e + f.w / 2, pl.n - f.d / 2], [pl.e + f.w / 2, pl.n + f.d / 2], [pl.e - f.w / 2, pl.n + f.d / 2]], f.col); } });
+      // the buildings' shadows across the streets and plazas, one fill so overlaps don't double up
+      s.shadowPath = null;
+      if (Wd.prisms && s.skyNow && !(window.__hdOff || {}).shadow) {
+        const sa = smooth(0, 7, s.skyNow.alt) * (1 - night);
+        if (sa > 0.02) {
+          const key = `${Math.round(s.skyNow.az * 2)}|${Math.round(s.skyNow.alt * 2)}`;
+          if (Wd._shKey !== key) { Wd._shKey = key; Wd._sh = shadowHulls(Wd, s.skyNow.az, s.skyNow.alt); }
+          const path = new Path2D();
+          for (const hl of Wd._sh) {
+            const cam = hl.map(([e, n]) => T(e, n, 0)), out = [];
+            for (let i = 0; i < cam.length; i++) {
+              const a = cam[i], b = cam[(i + 1) % cam.length], za = a[2] - CAM.z, zb = b[2] - CAM.z;
+              if (za >= NEAR) out.push(a);
+              if ((za >= NEAR) !== (zb >= NEAR)) { const t = (NEAR - za) / (zb - za); out.push([a[0] + (b[0] - a[0]) * t, 0, CAM.z + NEAR]); }
+            }
+            if (out.length < 3) continue;
+            out.forEach((q, i) => { const pp = P(q[0], 0, q[2]); i ? path.lineTo(pp.x, pp.y) : path.moveTo(pp.x, pp.y); }); path.closePath();
+          }
+          s.shadowA = 0.45 * sa; s.shadowPath = path;
+          ctx.fillStyle = `rgba(14,20,40,${s.shadowA.toFixed(3)})`; ctx.fill(path);
+        }
+      }
 
       // solids and trees, far to near
       const items = [];
@@ -1012,19 +1190,42 @@ export default function ShootingBooth({ active = true }) {
         }
         return out;
       };
-      for (const f of faces) {
+      const pushFace = (f) => {
         let cp = f.pts.map((q) => T(q[0], q[1], q[2]));
-        if (cp.every((q) => q[2] - CAM.z < NEAR)) continue;
-        if (cp.some((q) => q[2] - CAM.z < NEAR)) { cp = clipNear(cp); if (cp.length < 3) continue; }
+        if (cp.every((q) => q[2] - CAM.z < NEAR)) return;
+        if (cp.some((q) => q[2] - CAM.z < NEAR)) { cp = clipNear(cp); if (cp.length < 3) return; }
         const c = cp.reduce((a, q) => [a[0] + q[0] / cp.length, a[1] + q[1] / cp.length, a[2] + q[2] / cp.length], [0, 0, 0]);
         const nn = TN(f.nrm);
-        if (nn[0] * c[0] + nn[1] * (c[1] - CAM.y) + nn[2] * (c[2] - CAM.z) >= 0) continue;   // facing away
+        if (nn[0] * c[0] + nn[1] * (c[1] - CAM.y) + nn[2] * (c[2] - CAM.z) >= 0) return;   // facing away
         const d = Math.hypot(c[0], c[1] - CAM.y, c[2] - CAM.z);
         items.push({ d: d + (f.bias || 0), f, cp });
+      };
+      for (const f of faces) pushFace(f);
+      // the traffic: yellow cabs, cars and the odd bus running the avenues and streets round the square
+      if (Wd.roads && Wd.screens && !(window.__hdOff || {}).cars) {
+        if (!Wd._cars) Wd._cars = buildTraffic(Wd);
+        const lamps = night > 0.08;
+        for (const car of Wd._cars) {
+          let u = (car.s0 + s.t * car.v) % car.len; if (car.dir < 0) u = car.len - u;
+          let k = 0; while (k < car.cum.length - 2 && car.cum[k + 1] < u) k++;
+          const a = car.pts[k], b = car.pts[k + 1], segL = car.cum[k + 1] - car.cum[k] || 1, t = (u - car.cum[k]) / segL;
+          let hx = (b[0] - a[0]) / segL, hy = (b[1] - a[1]) / segL; if (car.dir < 0) { hx = -hx; hy = -hy; }
+          const e = a[0] + (b[0] - a[0]) * t + hy * car.lane, n = a[1] + (b[1] - a[1]) * t - hx * car.lane;
+          if (Math.hypot(e - off.e, n - off.n) > 240) continue;
+          carFaces(e, n, hx, hy, car).forEach(pushFace);
+          if (lamps) {
+            const half = car.L / 2;
+            for (const [fwd, col] of [[half, '255,244,214'], [-half, '255,40,30']]) for (const sd of [-0.7, 0.7]) {
+              const q = T(e + hx * fwd + hy * sd, n + hy * fwd - hx * sd, 0.7);
+              if (q[2] - CAM.z > NEAR) items.push({ d: Math.hypot(q[0], q[1] - CAM.y, q[2] - CAM.z) - 3, lamp: q, col });
+            }
+          }
+        }
       }
       // the screens: quads on the faces round the square, drawn with their pictures mapped on
       if (Wd.screens) {
         paintScreens(s.t);
+        let screenIx = 0;
         for (const sc2 of Wd.screens) {
           const a = sc2.a, b = sc2.b, L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nE = (b[1] - a[1]) / L, nN = -(b[0] - a[0]) / L, o = 0.25;
           const ins = 0.06, ax = a[0] + (b[0] - a[0]) * ins + nE * o, ay = a[1] + (b[1] - a[1]) * ins + nN * o, bx = b[0] - (b[0] - a[0]) * ins + nE * o, by = b[1] - (b[1] - a[1]) * ins + nN * o;
@@ -1032,7 +1233,7 @@ export default function ShootingBooth({ active = true }) {
           if (corners.some((q) => q[2] - CAM.z < NEAR)) continue;
           const c = corners.reduce((m, q) => [m[0] + q[0] / 4, m[1] + q[1] / 4, m[2] + q[2] / 4], [0, 0, 0]), nn = TN([nE, nN, 0]);
           if (nn[0] * c[0] + nn[1] * (c[1] - CAM.y) + nn[2] * (c[2] - CAM.z) >= 0) continue;
-          items.push({ d: Math.hypot(c[0], c[1] - CAM.y, c[2] - CAM.z) - 0.6, screen: { cv: screensC[sc2.c % screensC.length], q: corners.map((q) => P(q[0], q[1], q[2])), w: L } });
+          items.push({ d: Math.hypot(c[0], c[1] - CAM.y, c[2] - CAM.z) - 0.6, screen: { cq: corners, q: corners.map((q) => P(q[0], q[1], q[2])), w: L, asp: L * (1 - 2 * ins) / Math.max(1, sc2.y1 - sc2.y0), j: screenIx++ } });
         }
         if (Wd.ball) {
           const bq = T(Wd.ball[0], Wd.ball[1], 127);
@@ -1115,24 +1316,84 @@ export default function ShootingBooth({ active = true }) {
         const sx = P(b[0], 0, b[2]).x; if (sx < -W || sx > 2 * W) continue;
         items.push({ d: Math.hypot(b[0], b[2] - CAM.z), tree: t, b });
       }
+      // the crowd: the plaza and the sidewalks here; the fans round the court are drawn on top of the court, later
+      s.nearMen = [];
+      if (Wd.crowd && Wd.crowdSprites && !(window.__hdOff || {}).crowd) {
+        const fx = s.fx && s.fx.t < 2.6 ? s.fx.t : -1;
+        for (const p of Wd.crowd) {
+          const b = T(p.e, p.n, 0), z = b[2] - CAM.z; if (z < 1.2 || z > 300) continue;
+          const sx = W / 2 + (H * 0.82 * b[0]) / z; if (sx < -90 || sx > W + 90) continue;
+          const it = { d: Math.hypot(b[0], z), man: p, b, fx };
+          (p.fan ? s.nearMen : items).push(it);
+        }
+        s.manCtx = { sc, HAZE, gain: Wd.screens ? Math.max(gain, 0.5 + 0.12 * night) : gain, sprites: Wd.crowdSprites };
+      }
       items.sort((a, b) => b.d - a.d);
+      // occlusion: in the city most walls are hidden behind nearer ones. Walking near to far, each wall that stands on the
+      // ground covers, column by column, the screen from its top edge down to its foot; anything wholly inside what is
+      // already covered is not drawn at all (that is most of the cost of the skins)
+      if (Wd.prisms) {
+        const BW = 4, NB = Math.ceil(W / BW) + 1, cT = new Float32Array(NB).fill(1e9), cB = new Float32Array(NB).fill(-1e9);
+        const edge = (pts) => { if (pts.length < 2) return null; pts.sort((a, b) => a.x - b.x); const a = pts[0], b = pts[pts.length - 1]; return (x) => (b.x - a.x < 0.5 ? Math.min(a.y, b.y) : a.y + ((b.y - a.y) * (x - a.x)) / (b.x - a.x)); };
+        for (let i = items.length - 1; i >= 0; i--) {
+          const it = items[i];
+          let topF, botF, x0, x1, occ = false;
+          if (it.f && it.f.glow !== undefined && !it.f.roof) {
+            const y1 = it.f.pts[2][2], y0 = it.f.pts[0][2], pr = it.cp.map((q) => ({ ...P(q[0], q[1], q[2]), top: q[1] > y1 - 0.05, bot: q[1] < y0 + 0.05 }));
+            topF = edge(pr.filter((q) => q.top)); botF = edge(pr.filter((q) => q.bot));
+            if (!topF || !botF) continue;
+            x0 = Math.min(...pr.map((q) => q.x)); x1 = Math.max(...pr.map((q) => q.x)); occ = y0 < 0.05;
+          } else if (it.screen) {
+            const [tl, tr, br, bl] = it.screen.q; topF = edge([tl, tr]); botF = edge([bl, br]);
+            x0 = Math.min(tl.x, bl.x, tr.x, br.x); x1 = Math.max(tl.x, bl.x, tr.x, br.x);
+          } else continue;
+          const b0 = Math.max(0, Math.floor(x0 / BW)), b1 = Math.min(NB - 1, Math.floor(x1 / BW));
+          if (b1 < b0) { it.hid = true; continue; }
+          let vis = false;
+          for (let k = b0; k <= b1; k++) {
+            const x = Math.min(x1, Math.max(x0, (k + 0.5) * BW)), t = topF(x), b = botF(x);
+            if (!(t >= cT[k] - 0.5 && b <= cB[k] + 0.5)) vis = true;
+            if (occ) { if (b >= cT[k] - 1 && t <= cB[k] + 1) { cT[k] = Math.min(cT[k], t); cB[k] = Math.max(cB[k], b); } else if (b - t > cB[k] - cT[k]) { cT[k] = t; cB[k] = b; } }
+          }
+          if (!vis) it.hid = true;
+        }
+      }
       for (const it of items) {
+        if (it.hid) continue;
+        if (it.man) { drawMan(it, s.manCtx); continue; }
+        if (it.lamp) {
+          const p = P(it.lamp[0], it.lamp[1], it.lamp[2]), R = Math.min(9, Math.max(1, p.s * 0.12));
+          const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, R * 3);
+          g.addColorStop(0, `rgba(${it.col},${(0.95 * night).toFixed(3)})`); g.addColorStop(1, `rgba(${it.col},0)`);
+          ctx.fillStyle = g; ctx.fillRect(p.x - R * 3, p.y - R * 3, R * 6, R * 6);
+          continue;
+        }
         if (it.screen) {
-          const [tl, tr, br, bl] = it.screen.q, cv = it.screen.cv;
+          const sq = it.screen, [tl, tr, br, bl] = sq.q;
           ctx.save();
           ctx.beginPath(); ctx.moveTo(tl.x, tl.y); ctx.lineTo(tr.x, tr.y); ctx.lineTo(br.x, br.y); ctx.lineTo(bl.x, bl.y); ctx.closePath();
           ctx.fillStyle = '#05070c'; ctx.fill(); ctx.clip();
-          // map the picture onto the quad (an affine fit is close enough at these sizes); tile it if the screen is long
-          const reps = Math.max(1, Math.round(it.screen.w / 24));
-          for (let k = 0; k < reps; k++) {
-            const u0 = k / reps, u1 = (k + 1) / reps;
-            const p0 = { x: tl.x + (tr.x - tl.x) * u0, y: tl.y + (tr.y - tl.y) * u0 }, p1 = { x: tl.x + (tr.x - tl.x) * u1, y: tl.y + (tr.y - tl.y) * u1 };
-            const q0 = { x: bl.x + (br.x - bl.x) * u0, y: bl.y + (br.y - bl.y) * u0 };
-            ctx.save(); ctx.globalAlpha = 0.78 + 0.22 * night;
-            ctx.transform((p1.x - p0.x) / cv.width, (p1.y - p0.y) / cv.width, (q0.x - p0.x) / cv.height, (q0.y - p0.y) / cv.height, p0.x, p0.y);
-            ctx.drawImage(cv, 0, 0); ctx.restore();
+          // what's on: a long low screen runs the zipper or the HOOP DREAMS roll; the rest turn over every nine seconds,
+          // a wide screen showing two or three pictures side by side
+          const reps = sq.asp > 4.2 ? 1 : sq.asp > 2.7 ? Math.round(sq.asp / 1.9) : 1, ta = sq.asp / reps;
+          const tt = s.t + sq.j * 3.7, slot = Math.floor(tt / 9), fade = Math.min(1, (tt % 9) / 0.6);
+          const pool = screenPool(ta), pickC = (k, r) => (sq.asp > 4.2 ? screenLive(sq.j % 2 ? 4 : 0) : pool[(((k + r * 5 + sq.j * 11) % pool.length) + pool.length) % pool.length]);
+          let glowRGB = null;
+          for (let r = 0; r < reps; r++) {
+            const u0 = r / reps, u1 = (r + 1) / reps;
+            const prev = pickC(slot - 1, r), cur = pickC(slot, r);
+            if (fade < 1 && prev) screenTile(prev, sq.cq, u0, u1, ta, 1);
+            if (cur) { screenTile(cur, sq.cq, u0, u1, ta, fade); glowRGB = cur.avg; }
           }
           ctx.restore();
+          // after dark each screen throws its colour round it
+          if (night > 0.05 && glowRGB) {
+            const cx = (tl.x + tr.x + br.x + bl.x) / 4, cy = (tl.y + tr.y + br.y + bl.y) / 4, R = Math.min(W * 0.35, Math.max(Math.hypot(tr.x - tl.x, tr.y - tl.y), Math.hypot(bl.x - tl.x, bl.y - tl.y)) * 0.75 + 4);
+            const g = ctx.createRadialGradient(cx, cy, R * 0.2, cx, cy, R);
+            const gc = glowRGB.map((v) => Math.min(255, Math.round(v * 1.4 + 30))).join(',');
+            g.addColorStop(0, `rgba(${gc},${(0.09 * night).toFixed(3)})`); g.addColorStop(1, `rgba(${gc},0)`);
+            ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = g; ctx.fillRect(cx - R, cy - R, R * 2, R * 2); ctx.restore();
+          }
           continue;
         }
         if (it.ball) {
@@ -1205,7 +1466,9 @@ export default function ShootingBooth({ active = true }) {
           if (f.gloss && night > 0) k = Math.max(k, 0.3 * night);
           // the city at night: lit windows in the towers, and the signs' glow on the faces round the square
           if (f.glass) k += 0.12 * gain;
+          const kDay = k;
           if (night > 0 && !f.roof && f.glow !== undefined) k = Math.max(k, night * (0.24 + 0.55 * f.glow));
+          if (Wd.screens && !f.skin && night > 0) k = Math.max(k, 0.5 * night);   // the street is lit by the signs
           let spec = 0;
           if (f.gloss) {
             // a gloss highlight on the paint: the sun reflected toward the eye
@@ -1217,6 +1480,28 @@ export default function ShootingBooth({ active = true }) {
           const c = haze(f.rgb.map((v) => Math.min(255, v * k + spec)), it.d);
           ctx.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`; ctx.fill();
           ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = 0.6; ctx.stroke();   // seal hairline gaps
+          // a facade skin on the walls near enough to read: the photograph, lit by the sun, lit windows after dark, hazed
+          if (f.skin && !(window.__hdOff || {}).skin && it.d < 520 && (H * 0.82 / Math.max(1, it.d)) * (f.pts[2][2] - f.pts[0][2]) > 5) {
+            const F = Wd.facades[f.skin], im = imgs.current[`fac:${f.skin}`], pat = facPat(`fac:${f.skin}`);
+            if (F && im && pat) {
+              const ta = T(f.pts[0][0], f.pts[0][1], 0), tb = T(f.pts[1][0], f.pts[1][1], 0), y0 = f.pts[0][2], y1 = f.pts[2][2];
+              const facePath = () => { ctx.beginPath(); it.cp.forEach((q, i) => { const pp = P(q[0], q[1], q[2]); i ? ctx.lineTo(pp.x, pp.y) : ctx.moveTo(pp.x, pp.y); }); ctx.closePath(); };
+              ctx.save();
+              skinWall(pat, im, F, ta, tb, y0, y1, f.s0, f.len, NEAR + 0.05);
+              ctx.globalCompositeOperation = 'multiply';
+              const kk = Math.min(1, Math.max(kDay, night * (0.05 + 0.34 * (f.glow || 0)))), lt = skinLight;
+              ctx.fillStyle = `rgb(${Math.round(lt[0] * kk)},${Math.round(lt[1] * kk)},${Math.round(lt[2] * kk)})`; facePath(); ctx.fill();
+              if (night > 0.03) {
+                const im2 = imgs.current[`facn:${f.skin}`], p2 = facPat(`facn:${f.skin}`);
+                if (im2 && p2) { ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = Math.min(1, night * 1.15); skinWall(p2, im2, F, ta, tb, y0, y1, f.s0, f.len, NEAR + 0.05); ctx.globalAlpha = 1; }
+              }
+              ctx.globalCompositeOperation = 'source-over';
+              const hk = 1 - Math.exp(-it.d / 4200);
+              if (hk > 0.01) { ctx.fillStyle = `rgba(${HAZE[0]},${HAZE[1]},${HAZE[2]},${hk.toFixed(3)})`; facePath(); ctx.fill(); }
+              ctx.restore();
+              continue;
+            }
+          }
           // the city's facades: a line at every floor (3.6 m), mullions on the glass, and lit floors after dark
           if (f.glow !== undefined && it.cp.length === 4 && it.d < 320) {
             const q = it.cp.map((v) => P(v[0], v[1], v[2]));          // [bottom a, bottom b, top b, top a]
@@ -1417,6 +1702,21 @@ export default function ShootingBooth({ active = true }) {
         // three-point line
         stroke(three, LINE, THIN);
       }
+      if (sc.world) {
+        // the building shadows fall across the court too
+        if (s.shadowPath) {
+          const r0 = s.rim, C = s.court, nx = Math.sin(r0.yaw), nz = Math.cos(r0.yaw), ux = Math.cos(r0.yaw), uz = -Math.sin(r0.yaw), HW = C.width / 2 + 0.5;
+          const at = (fb, side) => { const f = fb - C.rimFromBase; return { x: r0.x - nx * f + ux * side, z: r0.z - nz * f + uz * side }; };
+          const crn = [at(-0.5, -HW), at(C.length / 2, -HW), at(C.length / 2, HW), at(-0.5, HW)], out = [];
+          for (let i = 0; i < 4; i++) { const a1 = crn[i], b1 = crn[(i + 1) % 4], NZ = CAM.z + 0.6; if (a1.z >= NZ) out.push(a1); if ((a1.z >= NZ) !== (b1.z >= NZ)) { const t = (NZ - a1.z) / (b1.z - a1.z); out.push({ x: a1.x + (b1.x - a1.x) * t, z: NZ }); } }
+          if (out.length > 2) {
+            ctx.save(); ctx.beginPath(); out.forEach((q, i) => { const pp = P(q.x, 0, q.z); i ? ctx.lineTo(pp.x, pp.y) : ctx.moveTo(pp.x, pp.y); }); ctx.closePath(); ctx.clip();
+            ctx.fillStyle = `rgba(14,20,40,${s.shadowA.toFixed(3)})`; ctx.fill(s.shadowPath); ctx.restore();
+          }
+        }
+        // the fans round the court, nearest last
+        if (s.nearMen && s.nearMen.length) { s.nearMen.sort((a, b) => b.d - a.d); s.nearMen.forEach((it) => drawMan(it, s.manCtx)); }
+      }
       // painterly finish on the ground: a pool of evening light and a fine grain
       if (sc.light) {
         const [col, lx] = sc.light;
@@ -1427,7 +1727,7 @@ export default function ShootingBooth({ active = true }) {
       if (grain) { ctx.save(); ctx.globalAlpha = 0.09; ctx.fillStyle = grain; ctx.fillRect(0, yGround, W, H - yGround); ctx.restore(); }
       if (sc.active && s.skyNow) {
         // night falls on the grass and the court; the court lights keep a warm pool around the hoop
-        const nk = (1 - smooth(-8, 2, s.skyNow.alt)) * 0.55;
+        const nk = (1 - smooth(-8, 2, s.skyNow.alt)) * (sc.world && sc.world.screens ? 0.12 : 0.55);
         if (nk > 0.01) {
           ctx.fillStyle = `rgba(6,10,24,${nk})`; ctx.fillRect(0, yGround, W, H - yGround);
           const cl = P(s.rim.x, 0, s.rim.z), pool = ctx.createRadialGradient(cl.x, cl.y + H * 0.1, 10, cl.x, cl.y + H * 0.1, H * 0.6);
@@ -1768,8 +2068,8 @@ export default function ShootingBooth({ active = true }) {
             <button onClick={() => setSkyMode('live')} className={`px-3 py-1 rounded-md ${skyMode === 'live' ? 'bg-sky-500 text-white' : 'text-slate-400'}`}>☀ Live</button>
             <button onClick={() => setSkyMode('lapse')} className={`px-3 py-1 rounded-md ${skyMode === 'lapse' ? 'bg-sky-500 text-white' : 'text-slate-400'}`}>⏩ Time-lapse</button>
           </div>
-          <button onClick={() => { audioRef.current.unlock(); S.current.heli = { t0: performance.now() }; }} className="px-3 py-1 rounded-lg font-bold bg-slate-900 border border-slate-800 text-slate-200 hover:border-emerald-500">🚁 Marine One</button>
-          {skyInfo && <span className="text-slate-400 font-mono">Washington {skyInfo.time} · sun {skyInfo.alt > 0 ? `${skyInfo.alt}° up` : 'down'}</span>}
+          {SCENES[scene].heli && <button onClick={() => { audioRef.current.unlock(); S.current.heli = { t0: performance.now() }; }} className="px-3 py-1 rounded-lg font-bold bg-slate-900 border border-slate-800 text-slate-200 hover:border-emerald-500">🚁 Marine One</button>}
+          {skyInfo && <span className="text-slate-400 font-mono">{SCENES[scene].world && SCENES[scene].world.screens ? 'New York' : 'Washington'} {skyInfo.time} · sun {skyInfo.alt > 0 ? `${skyInfo.alt}° up` : 'down'}</span>}
         </div>
       )}
 
