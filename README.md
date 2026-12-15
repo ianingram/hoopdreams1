@@ -32,8 +32,8 @@ To run this project locally:
 
 Clone the repository:
 
-git clone [https://github.com/your-username/hoop-dreams.git](https://github.com/your-username/hoop-dreams.git)
-cd hoop-dreams
+git clone https://github.com/ianingram/hoopdreams1.git
+cd hoopdreams1
 
 
 Install dependencies:
@@ -48,3 +48,8 @@ npm run dev
 
 
 Open your browser and navigate to the local host address provided in the terminal (usually http://localhost:5173).
+
+
+🌐 Live
+
+Every push to main builds and deploys to GitHub Pages: https://ianingram.github.io/hoopdreams1/

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { 
   Trophy, User, MapPin, PlusCircle, Activity, 
   Wallet, Camera, Video, ChevronRight, Zap, 
@@ -136,7 +136,7 @@ const AVATAR_OPTIONS = {
 
 
 // --- COMPONENTS ---
-const Header = ({ user }) => (
+const Header = ({ user, onWallet }) => (
   <div className="flex justify-between md:justify-end items-center p-4 bg-slate-900/90 backdrop-blur-md text-white sticky top-0 z-30 border-b border-slate-800">
     <div className="flex items-center gap-2 md:hidden">
       <div className="bg-slate-800 p-1.5 rounded-lg border border-slate-700">
@@ -144,10 +144,10 @@ const Header = ({ user }) => (
       </div>
       <h1 className="font-black text-xl tracking-wider text-orange-500 italic">HD</h1>
     </div>
-    <div className="flex items-center gap-3 bg-slate-800 px-4 py-2 rounded-full border border-slate-700 hover:bg-slate-700 transition-colors cursor-pointer shadow-lg shadow-green-500/10">
+    <button onClick={onWallet} className="flex items-center gap-3 bg-slate-800 px-4 py-2 rounded-full border border-slate-700 hover:bg-slate-700 transition-colors cursor-pointer shadow-lg shadow-green-500/10">
       <Wallet size={16} className="text-green-400" />
-      <span className="font-mono text-sm font-bold">{user.balances.hd} HD</span>
-    </div>
+      <span className="font-mono text-sm font-bold text-white">{user.balances.hd} HD</span>
+    </button>
   </div>
 );
 
@@ -238,7 +238,7 @@ const CourtChatPanel = ({ court, onClose }) => {
             type="text" 
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            onKeyPress={(e) => e.key === 'Enter' && handleSend()}
+            onKeyDown={(e) => e.key === 'Enter' && handleSend()}
             placeholder="Talk trash or coordinate..." 
             className="flex-1 bg-slate-800 border border-slate-700 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-orange-500"
           />
@@ -251,8 +251,8 @@ const CourtChatPanel = ({ court, onClose }) => {
   );
 };
 
-const CreateChallengeModal = ({ onClose, showToast }) => {
-  const [tab, setTab] = useState('standard');
+const CreateChallengeModal = ({ onClose, showToast, onCreate, initialTab = 'standard' }) => {
+  const [tab, setTab] = useState(initialTab);
   const [standardType, setStandardType] = useState('3v3');
   const [challengeType, setChallengeType] = useState('3-Point Shootout');
   const [stake, setStake] = useState("500");
@@ -260,6 +260,7 @@ const CreateChallengeModal = ({ onClose, showToast }) => {
 
   const handleSubmit = () => {
     const gameName = tab === 'standard' ? standardType : challengeType;
+    onCreate?.({ type: gameName, stake: `${stake} ${currency}` });
     showToast(`New ${gameName} match created for ${stake} ${currency}!`);
     onClose();
   };
@@ -404,7 +405,21 @@ const SplashView = ({ onComplete }) => {
   );
 };
 
-const HomeView = ({ showToast }) => {
+const MatchAction = ({ match, onJoin, onSpectate }) => {
+  if (match.status === 'In Progress') {
+    return <button onClick={() => onSpectate(match)} className="bg-slate-700 hover:bg-slate-600 text-white font-bold py-2 px-5 rounded-xl text-sm transition-colors">Spectate</button>;
+  }
+  if (match.joined) {
+    return <span className="text-green-400 font-bold text-sm flex items-center gap-1"><Check size={16} /> Joined</span>;
+  }
+  return (
+    <button onClick={() => onJoin(match)} className="bg-orange-500 hover:bg-orange-600 text-white font-bold py-2 px-5 rounded-xl text-sm transition-colors shadow-[0_0_15px_rgba(249,115,22,0.2)]">
+      Join Match
+    </button>
+  );
+};
+
+const HomeView = ({ showToast, matches, onJoin, onSpectate }) => {
   const [isMapActive, setIsMapActive] = useState(false);
   const [activeChat, setActiveChat] = useState(null);
   const [selectedState, setSelectedState] = useState("");
@@ -413,6 +428,7 @@ const HomeView = ({ showToast }) => {
   const [facilityType, setFacilityType] = useState("");
   const [specificLocation, setSpecificLocation] = useState("");
   const [locationConfirmed, setLocationConfirmed] = useState(false);
+  const [mapPick, setMapPick] = useState(null);
 
   if (!locationConfirmed) {
     const isRegionValid = (selectedState && selectedCounty) || zipCode.length === 5;
@@ -491,7 +507,7 @@ const HomeView = ({ showToast }) => {
         <div className="relative z-10">
           <h2 className="text-2xl md:text-3xl font-black italic mb-2 drop-shadow-md">HOOP DREAMS WEEKEND WARRIORS</h2>
           <p className="text-sm md:text-base text-orange-100 mb-6 max-w-[80%] md:max-w-[60%] drop-shadow-sm">Join the high-stakes tournament this Saturday. Double token payouts & scout visibility.</p>
-          <button className="bg-white text-orange-600 font-bold px-6 py-3 rounded-full text-sm md:text-base hover:bg-slate-100 transition-colors shadow-lg">
+          <button onClick={() => showToast("Team registered for Weekend Warriors! Check-in opens Saturday 9 AM.")} className="bg-white text-orange-600 font-bold px-6 py-3 rounded-full text-sm md:text-base hover:bg-slate-100 transition-colors shadow-lg">
             Register Team
           </button>
         </div>
@@ -509,7 +525,7 @@ const HomeView = ({ showToast }) => {
         
         {!isMapActive && (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 md:gap-6">
-            {MOCK_MATCHES.map(match => (
+            {matches.map(match => (
               <div key={match.id} className="bg-slate-800 border border-slate-700 rounded-2xl p-5 flex flex-col gap-4 hover:border-slate-600 transition-colors shadow-lg">
                 <div className="flex justify-between items-start">
                   <div>
@@ -532,12 +548,54 @@ const HomeView = ({ showToast }) => {
                       <div className="w-8 h-8 rounded-full border-2 border-slate-800 bg-slate-800/50 flex items-center justify-center text-xs text-slate-500 border-dashed z-0">+{match.maxPlayers - match.players}</div>
                     )}
                   </div>
-                  <button className="bg-orange-500 hover:bg-orange-600 text-white font-bold py-2 px-5 rounded-xl text-sm transition-colors shadow-[0_0_15px_rgba(249,115,22,0.2)]">
-                    {match.status === "In Progress" ? "Spectate" : "Join Match"}
-                  </button>
+                  <MatchAction match={match} onJoin={onJoin} onSpectate={onSpectate} />
                 </div>
               </div>
             ))}
+          </div>
+        )}
+
+        {isMapActive && (
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-lg">
+            <svg viewBox="0 0 400 260" className="w-full h-auto block bg-slate-950">
+              <defs>
+                <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
+                  <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#1e293b" strokeWidth="1" />
+                </pattern>
+              </defs>
+              <rect width="400" height="260" fill="url(#grid)" />
+              <path d="M 0 90 L 400 120" stroke="#334155" strokeWidth="10" />
+              <path d="M 140 0 L 190 260" stroke="#334155" strokeWidth="8" />
+              <path d="M 300 0 L 270 260" stroke="#334155" strokeWidth="6" />
+              <rect x="210" y="150" width="70" height="50" rx="6" fill="#14532d" opacity="0.5" />
+              <circle cx="200" cy="140" r="7" fill="#3b82f6" />
+              <circle cx="200" cy="140" r="16" fill="#3b82f6" opacity="0.2" />
+              {matches.map((match, i) => {
+                const x = 60 + ((match.id * 97) % 300);
+                const y = 40 + ((match.id * 61) % 190);
+                const isPick = mapPick === match.id;
+                return (
+                  <g key={match.id} onClick={() => setMapPick(match.id)} className="cursor-pointer">
+                    <circle cx={x} cy={y} r={isPick ? 16 : 12} fill={match.status === 'In Progress' ? '#22c55e' : '#f97316'} opacity="0.25" />
+                    <circle cx={x} cy={y} r={isPick ? 9 : 7} fill={match.status === 'In Progress' ? '#22c55e' : '#f97316'} stroke="#0f172a" strokeWidth="2" />
+                    <text x={x} y={y - 16} textAnchor="middle" fill="#e2e8f0" fontSize="10" fontWeight="700">{match.location}</text>
+                  </g>
+                );
+              })}
+            </svg>
+            {(() => {
+              const picked = matches.find(m => m.id === mapPick);
+              if (!picked) return <p className="text-xs text-slate-500 p-4 text-center">Tap a pin to see the match. Blue dot is you.</p>;
+              return (
+                <div className="p-4 flex items-center justify-between gap-3 border-t border-slate-800">
+                  <div>
+                    <p className="text-white font-bold">{picked.location}</p>
+                    <p className="text-xs text-slate-400">{picked.distance} • {picked.type} • <span className="text-green-400 font-mono">{picked.stake}</span></p>
+                  </div>
+                  <MatchAction match={picked} onJoin={onJoin} onSpectate={onSpectate} />
+                </div>
+              );
+            })()}
           </div>
         )}
       </div>
@@ -546,17 +604,17 @@ const HomeView = ({ showToast }) => {
   );
 };
 
-const MatchesView = ({ user, showToast, onOpenRating, matchRated }) => {
-  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+const MatchesView = ({ user, showToast, onOpenRating, matchRated, onCreateMatch }) => {
+  const [createTab, setCreateTab] = useState(null);
 
   return (
     <div className="p-4 md:p-8 space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500 max-w-7xl mx-auto">
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 md:gap-6 mb-8">
-        <button onClick={() => setIsCreateModalOpen(true)} className="bg-slate-800 border border-slate-700 p-6 rounded-2xl flex flex-col items-center justify-center gap-3 hover:bg-slate-700 transition-colors group shadow-lg">
+        <button onClick={() => setCreateTab('standard')} className="bg-slate-800 border border-slate-700 p-6 rounded-2xl flex flex-col items-center justify-center gap-3 hover:bg-slate-700 transition-colors group shadow-lg">
           <PlusCircle size={40} className="text-orange-500 group-hover:scale-110 transition-transform" />
           <span className="font-bold text-white">Create Match</span>
         </button>
-        <button onClick={() => setIsCreateModalOpen(true)} className="bg-slate-800 border border-slate-700 p-6 rounded-2xl flex flex-col items-center justify-center gap-3 hover:bg-slate-700 transition-colors group shadow-lg">
+        <button onClick={() => setCreateTab('skill')} className="bg-slate-800 border border-slate-700 p-6 rounded-2xl flex flex-col items-center justify-center gap-3 hover:bg-slate-700 transition-colors group shadow-lg">
           <Crosshair size={40} className="text-purple-500 group-hover:scale-110 transition-transform" />
           <span className="font-bold text-white">Skill Challenge</span>
         </button>
@@ -577,7 +635,7 @@ const MatchesView = ({ user, showToast, onOpenRating, matchRated }) => {
             <p className="text-xs md:text-sm text-orange-500 mt-1">Pending Validation</p>
           </div>
         </div>
-        <button className="w-full bg-slate-700 hover:bg-slate-600 text-white font-semibold py-3 rounded-xl text-sm transition-colors">
+        <button onClick={() => showToast("Stake locked until an observer verifies the result.")} className="w-full bg-slate-700 hover:bg-slate-600 text-white font-semibold py-3 rounded-xl text-sm transition-colors">
           Manage Stake
         </button>
       </div>
@@ -609,14 +667,38 @@ const MatchesView = ({ user, showToast, onOpenRating, matchRated }) => {
         )}
       </div>
 
-      {isCreateModalOpen && <CreateChallengeModal onClose={() => setIsCreateModalOpen(false)} showToast={showToast} />}
+      {createTab && <CreateChallengeModal key={createTab} initialTab={createTab} onClose={() => setCreateTab(null)} showToast={showToast} onCreate={onCreateMatch} />}
     </div>
   );
 };
 
-const ObserverView = () => {
+const QUARTER_SECONDS = 10 * 60;
+const formatClock = (secs) => `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}`;
+
+const ObserverView = ({ showToast }) => {
   const [isGameOver, setIsGameOver] = useState(false);
   const [isGameActive, setIsGameActive] = useState(false);
+  const [quarter, setQuarter] = useState(3);
+  const [clock, setClock] = useState(252);
+  const [committed, setCommitted] = useState(false);
+
+  useEffect(() => {
+    if (!isGameActive) return;
+    const id = setInterval(() => setClock(c => Math.max(0, c - 1)), 1000);
+    return () => clearInterval(id);
+  }, [isGameActive]);
+
+  useEffect(() => {
+    if (clock > 0) return;
+    if (quarter >= 4) { setIsGameActive(false); return; }
+    setQuarter(q => q + 1);
+    setClock(QUARTER_SECONDS);
+  }, [clock, quarter]);
+
+  const toggleClock = () => {
+    if (quarter >= 4 && clock === 0) { setIsGameOver(true); return; }
+    setIsGameActive(a => !a);
+  };
   const [score, setScore] = useState({ A: 14, B: 12 });
   const [selectedPlayer, setSelectedPlayer] = useState(null);
   const [events, setEvents] = useState([
@@ -641,7 +723,7 @@ const ObserverView = () => {
       const pStats = prev[selectedPlayer];
       return { ...prev, [selectedPlayer]: { ...pStats, pts: pStats.pts + points, [action]: (pStats[action] || 0) + 1 } };
     });
-    setEvents(prev => [{ id: Date.now(), time: 'Live', text: `${selectedPlayer} - ${action.toUpperCase()} ${points > 0 ? `(+${points})` : ''}` }, ...prev]);
+    setEvents(prev => [{ id: Date.now(), time: `Q${quarter} ${formatClock(clock)}`, text: `${selectedPlayer} - ${action.toUpperCase()} ${points > 0 ? `(+${points})` : ''}` }, ...prev]);
     setSelectedPlayer(null);
   };
 
@@ -676,7 +758,16 @@ const ObserverView = () => {
             </table>
           </div>
         </div>
-        <button className="w-full bg-orange-500 hover:bg-orange-600 text-white font-black italic tracking-widest py-4 rounded-xl shadow-[0_0_20px_rgba(249,115,22,0.3)] transition-all">COMMIT TO BLOCKCHAIN</button>
+        <button
+          onClick={() => { setCommitted(true); showToast("Box score committed. Stakes release once both captains confirm."); }}
+          disabled={committed}
+          className={`w-full font-black italic tracking-widest py-4 rounded-xl transition-all flex items-center justify-center gap-2 ${committed ? 'bg-slate-800 text-green-400 border border-green-500/30' : 'bg-orange-500 hover:bg-orange-600 text-white shadow-[0_0_20px_rgba(249,115,22,0.3)]'}`}
+        >
+          {committed ? <><Check size={20} /> COMMITTED</> : 'COMMIT TO BLOCKCHAIN'}
+        </button>
+        {!committed && (
+          <button onClick={() => setIsGameOver(false)} className="w-full text-slate-400 hover:text-white text-sm font-semibold py-2">Back to game</button>
+        )}
       </div>
     );
   }
@@ -690,10 +781,10 @@ const ObserverView = () => {
       <div className="bg-slate-900 border border-slate-700 rounded-3xl p-6 shadow-2xl">
         <div className="flex justify-between items-center mb-8 border-b border-slate-800 pb-6">
           <div className="flex items-center gap-4">
-            <button onClick={() => setIsGameActive(!isGameActive)} className={`p-3 rounded-full transition-colors ${isGameActive ? 'bg-orange-500/20 text-orange-500' : 'bg-slate-800 text-white'}`}>
+            <button onClick={toggleClock} className={`p-3 rounded-full transition-colors ${isGameActive ? 'bg-orange-500/20 text-orange-500' : 'bg-slate-800 text-white'}`}>
               {isGameActive ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
             </button>
-            <div><p className="text-sm font-bold text-slate-400 flex items-center gap-1"><Clock size={14}/> {isGameActive ? 'Q3 • 04:12' : 'PAUSED'}</p></div>
+            <div><p className="text-sm font-bold text-slate-400 flex items-center gap-1"><Clock size={14}/> Q{quarter} • {formatClock(clock)}{!isGameActive && ' • PAUSED'}</p></div>
           </div>
           <span className="bg-red-500/20 text-red-500 px-3 py-1 rounded-lg text-xs font-black tracking-widest animate-pulse flex items-center gap-2">
             <div className="w-2 h-2 bg-red-500 rounded-full"></div> LIVE
@@ -747,10 +838,23 @@ const ObserverView = () => {
   );
 };
 
+const METRIC_LABELS = { tokens: 'HD', winPct: '%', ppg: 'PPG' };
+const PODIUM_STYLES = [
+  { badge: <><Crown size={16}/> 1ST - KING</>, badgeClass: 'bg-orange-500 text-white px-4 py-1.5 text-sm shadow-[0_0_15px_rgba(249,115,22,0.5)] -top-5', card: 'order-1 md:order-2 bg-gradient-to-t from-slate-800 to-slate-900 border-orange-500/50 shadow-[0_0_30px_rgba(249,115,22,0.15)] z-10', avatar: 'w-24 h-24 border-4 border-orange-500', name: 'text-lg', value: 'text-2xl text-orange-500' },
+  { badge: <><Medal size={14}/> 2ND</>, badgeClass: 'bg-slate-400 text-slate-900 px-3 py-1 text-xs -top-4', card: 'order-2 md:order-1 bg-slate-800/80 border-slate-700 md:translate-y-4', avatar: 'w-20 h-20 border-2 border-slate-400', name: '', value: 'text-lg text-orange-400' },
+  { badge: <><Medal size={14}/> 3RD</>, badgeClass: 'bg-amber-700 text-white px-3 py-1 text-xs -top-4', card: 'order-3 bg-slate-800/80 border-slate-700 md:translate-y-8', avatar: 'w-16 h-16 border-2 border-amber-700', name: 'text-sm', value: 'text-lg text-orange-400' },
+];
+
 const LeaderboardView = () => {
   const [metric, setMetric] = useState('tokens');
   const [zone, setZone] = useState('All Zones');
-  const sortedData = [...MOCK_LEADERBOARD].sort((a, b) => b[metric] - a[metric]);
+  const zones = ['All Zones', ...new Set(MOCK_LEADERBOARD.map(p => p.location))];
+  const sortedData = MOCK_LEADERBOARD
+    .filter(p => zone === 'All Zones' || p.location === zone)
+    .sort((a, b) => b[metric] - a[metric]);
+  const podium = sortedData.slice(0, 3);
+  const rest = sortedData.slice(3);
+  const fmt = (p) => `${p[metric]}${metric === 'winPct' ? '%' : ` ${METRIC_LABELS[metric]}`}`;
 
   return (
     <div className="p-4 md:p-8 space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500 max-w-5xl mx-auto">
@@ -763,33 +867,46 @@ const LeaderboardView = () => {
         </div>
         <div className="flex gap-2">
           <select className="bg-slate-800 border border-slate-700 text-white text-sm font-semibold py-2 px-3 rounded-lg focus:outline-none" value={zone} onChange={(e) => setZone(e.target.value)}>
-            <option>All Zones</option><option>New York County</option>
+            {zones.map(z => <option key={z}>{z}</option>)}
           </select>
           <select className="bg-slate-800 border border-slate-700 text-orange-400 text-sm font-semibold py-2 px-3 rounded-lg focus:outline-none" value={metric} onChange={(e) => setMetric(e.target.value)}>
-            <option value="tokens">HD Tokens Won</option><option value="winPct">Win Percentage</option>
+            <option value="tokens">HD Tokens Won</option><option value="winPct">Win Percentage</option><option value="ppg">Points Per Game</option>
           </select>
         </div>
       </div>
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8 items-end">
-        <div className="order-2 md:order-1 bg-slate-800/80 border border-slate-700 rounded-2xl p-6 flex flex-col items-center relative transform md:translate-y-4">
-          <div className="absolute -top-4 bg-slate-400 text-slate-900 font-black italic px-3 py-1 rounded-full text-xs shadow-lg flex items-center gap-1"><Medal size={14}/> 2ND</div>
-          <PlayerAvatar config={sortedData[1].avatar} className="w-20 h-20 mb-3 border-2 border-slate-400" />
-          <h3 className="text-white font-bold text-center leading-tight">{sortedData[1].name}</h3>
-          <div className="text-lg font-black text-orange-400 mt-2">{sortedData[1][metric]} {metric === 'winPct' ? '%' : 'HD'}</div>
-        </div>
-        <div className="order-1 md:order-2 bg-gradient-to-t from-slate-800 to-slate-900 border border-orange-500/50 rounded-2xl p-6 flex flex-col items-center relative shadow-[0_0_30px_rgba(249,115,22,0.15)] z-10">
-          <div className="absolute -top-5 bg-orange-500 text-white font-black italic px-4 py-1.5 rounded-full text-sm shadow-[0_0_15px_rgba(249,115,22,0.5)] flex items-center gap-1"><Crown size={16}/> 1ST - KING</div>
-          <PlayerAvatar config={sortedData[0].avatar} className="w-24 h-24 mb-3 border-4 border-orange-500" />
-          <h3 className="text-white font-bold text-lg text-center leading-tight">{sortedData[0].name}</h3>
-          <div className="text-2xl font-black text-orange-500 mt-2">{sortedData[0][metric]} {metric === 'winPct' ? '%' : 'HD'}</div>
-        </div>
-        <div className="order-3 md:order-3 bg-slate-800/80 border border-slate-700 rounded-2xl p-6 flex flex-col items-center relative transform md:translate-y-8">
-          <div className="absolute -top-4 bg-amber-700 text-white font-black italic px-3 py-1 rounded-full text-xs shadow-lg flex items-center gap-1"><Medal size={14}/> 3RD</div>
-          <PlayerAvatar config={sortedData[2].avatar} className="w-16 h-16 mb-3 border-2 border-amber-700" />
-          <h3 className="text-white font-bold text-sm text-center leading-tight">{sortedData[2].name}</h3>
-          <div className="text-lg font-black text-orange-400 mt-2">{sortedData[2][metric]} {metric === 'winPct' ? '%' : 'HD'}</div>
-        </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 md:gap-4 mb-8 items-end pt-4">
+        {podium.map((p, i) => {
+          const st = PODIUM_STYLES[i];
+          return (
+            <div key={p.id} className={`${st.card} border rounded-2xl p-6 flex flex-col items-center relative transform`}>
+              <div className={`absolute ${st.badgeClass} font-black italic rounded-full shadow-lg flex items-center gap-1`}>{st.badge}</div>
+              <PlayerAvatar config={p.avatar} className={`${st.avatar} mb-3`} />
+              <h3 className={`text-white font-bold text-center leading-tight ${st.name}`}>{p.name}</h3>
+              <p className="text-xs text-slate-500 mt-1">{p.location}</p>
+              <div className={`font-black mt-2 ${st.value}`}>{fmt(p)}</div>
+            </div>
+          );
+        })}
       </div>
+
+      {rest.length > 0 && (
+        <div className="bg-slate-900 border border-slate-800 rounded-2xl divide-y divide-slate-800 md:mt-12">
+          {rest.map((p, i) => (
+            <div key={p.id} className="flex items-center gap-4 p-4">
+              <span className="text-slate-500 font-black italic w-6 text-center">{i + 4}</span>
+              <PlayerAvatar config={p.avatar} className="w-10 h-10" />
+              <div className="flex-1 min-w-0">
+                <p className="text-white font-bold text-sm truncate">{p.name}</p>
+                <p className="text-xs text-slate-500 font-mono">{p.handle} • {p.location}</p>
+              </div>
+              <span className="text-orange-400 font-black font-mono">{fmt(p)}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {sortedData.length === 0 && <p className="text-center text-slate-500">No ranked players in this zone yet.</p>}
     </div>
   );
 };
@@ -913,7 +1030,7 @@ const ProfileView = ({ user, showToast, onEditAvatar }) => {
           <div className="bg-slate-800 border border-slate-700 rounded-2xl p-6 shadow-lg">
             <div className="flex justify-between items-center mb-4">
               <h3 className="text-base font-bold text-white flex items-center gap-2"><MapPin size={18} className="text-orange-500" /> Home Courts (3/3)</h3>
-              <button className="text-sm text-orange-500 font-semibold hover:text-orange-400 bg-orange-500/10 px-3 py-1.5 rounded-lg">Edit</button>
+              <button onClick={() => showToast("Home court editing is coming soon.")} className="text-sm text-orange-500 font-semibold hover:text-orange-400 bg-orange-500/10 px-3 py-1.5 rounded-lg">Edit</button>
             </div>
             <div className="space-y-3">
               {user.homeCourts.map((court, idx) => (
@@ -936,18 +1053,48 @@ export default function App() {
   const [showSplash, setShowSplash] = useState(true);
   const [currentView, setCurrentView] = useState('home');
   const [user, setUser] = useState(INITIAL_USER);
+  const [matches, setMatches] = useState(MOCK_MATCHES);
   const [ratingModalOpponent, setRatingModalOpponent] = useState(null);
   const [matchRated, setMatchRated] = useState(false);
   const [toastMessage, setToastMessage] = useState("");
+  const toastTimer = useRef(null);
 
-  const showToast = (message) => {
+  const hideSplash = useCallback(() => setShowSplash(false), []);
+
+  const showToast = useCallback((message) => {
+    clearTimeout(toastTimer.current);
     setToastMessage(message);
-    setTimeout(() => setToastMessage(""), 4000);
-  };
+    toastTimer.current = setTimeout(() => setToastMessage(""), 4000);
+  }, []);
 
   const handleSaveAvatar = (newAvatarConfig) => {
     setUser({ ...user, avatar: newAvatarConfig });
     setCurrentView('profile');
+  };
+
+  const handleCreateMatch = ({ type, stake }) => {
+    setMatches(prev => [
+      { id: Date.now(), location: user.homeCourts[0].name, distance: "0.0 mi", type, stake, status: "Challenge Open", players: 1, maxPlayers: type.startsWith('5v5') ? 10 : type.startsWith('3v3') ? 6 : type.startsWith('2v2') ? 4 : 2, joined: true },
+      ...prev,
+    ]);
+    setCurrentView('home');
+  };
+
+  const handleJoin = (match) => {
+    if (match.players >= match.maxPlayers) { showToast(`${match.location} is full.`); return; }
+    setMatches(prev => prev.map(m => m.id === match.id
+      ? { ...m, joined: true, players: m.players + 1, status: m.players + 1 >= m.maxPlayers ? 'Full - Starting Soon' : m.status }
+      : m));
+    showToast(`You're in! ${match.type} at ${match.location} • ${match.stake} staked.`);
+  };
+
+  const handleSpectate = (match) => {
+    showToast(`Watching ${match.type} at ${match.location}.`);
+    setCurrentView('observer');
+  };
+
+  const handleWallet = () => {
+    showToast(`Wallet: ${user.balances.hd} HD • ${user.balances.sol} SOL • ${user.balances.eth} ETH`);
   };
 
   const handleRatingSubmit = (ratings) => {
@@ -964,36 +1111,38 @@ export default function App() {
     }, 800);
   };
 
-  const renderView = () => {
-    switch (currentView) {
-      case 'home': return <HomeView showToast={showToast} />;
-      case 'matches': return <MatchesView user={user} showToast={showToast} onOpenRating={setRatingModalOpponent} matchRated={matchRated} />;
-      case 'observer': return <ObserverView />;
-      case 'rankings': return <LeaderboardView />;
-      case 'profile': return <ProfileView user={user} showToast={showToast} onEditAvatar={() => setCurrentView('avatar-creator')} />;
-      case 'avatar-creator': return <AvatarCreatorView user={user} onSave={handleSaveAvatar} onCancel={() => setCurrentView('profile')} />;
-      default: return <HomeView showToast={showToast} />;
-    }
+  // Main tabs stay mounted (just hidden) so zone choice, live game and filters survive tab switches.
+  const tabs = {
+    home: <HomeView showToast={showToast} matches={matches} onJoin={handleJoin} onSpectate={handleSpectate} />,
+    matches: <MatchesView user={user} showToast={showToast} onOpenRating={setRatingModalOpponent} matchRated={matchRated} onCreateMatch={handleCreateMatch} />,
+    observer: <ObserverView showToast={showToast} />,
+    rankings: <LeaderboardView />,
+    profile: <ProfileView user={user} showToast={showToast} onEditAvatar={() => setCurrentView('avatar-creator')} />,
   };
 
   return (
     <div className="min-h-screen bg-slate-950 font-sans selection:bg-orange-500/30 flex overflow-hidden">
-      {showSplash && <SplashView onComplete={() => setShowSplash(false)} />}
-      
+      {showSplash && <SplashView onComplete={hideSplash} />}
+
       <Navigation currentView={currentView} setView={setCurrentView} />
-      
+
       <div className="flex-1 flex flex-col relative w-full md:ml-64 h-screen">
-        <Header user={user} />
-        
+        <Header user={user} onWallet={handleWallet} />
+
         <main className="flex-1 overflow-y-auto pb-24 md:pb-8 scrollbar-hide relative">
-          {renderView()}
+          {Object.entries(tabs).map(([id, view]) => (
+            <div key={id} className={currentView === id ? '' : 'hidden'}>{view}</div>
+          ))}
+          {currentView === 'avatar-creator' && (
+            <AvatarCreatorView user={user} onSave={handleSaveAvatar} onCancel={() => setCurrentView('profile')} />
+          )}
         </main>
 
         {ratingModalOpponent && <PeerRatingModal opponent={ratingModalOpponent} onClose={() => setRatingModalOpponent(null)} onSubmit={handleRatingSubmit} />}
 
         {toastMessage && (
-          <div className="absolute top-6 right-4 md:right-8 bg-slate-800 border border-green-500/50 text-white px-6 py-4 rounded-2xl shadow-[0_10px_40px_rgba(34,197,94,0.3)] animate-in slide-in-from-right-8 fade-in duration-300 z-[100] flex items-center gap-3">
-            <div className="bg-green-500/20 p-2 rounded-full"><Check className="text-green-400" size={20} /></div>
+          <div className="absolute top-6 right-4 left-4 md:left-auto md:right-8 bg-slate-800 border border-green-500/50 text-white px-6 py-4 rounded-2xl shadow-[0_10px_40px_rgba(34,197,94,0.3)] animate-in slide-in-from-right-8 fade-in duration-300 z-[100] flex items-center gap-3">
+            <div className="bg-green-500/20 p-2 rounded-full shrink-0"><Check className="text-green-400" size={20} /></div>
             <p className="font-bold text-sm">{toastMessage}</p>
           </div>
         )}
