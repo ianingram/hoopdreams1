@@ -22,6 +22,8 @@ const LAUNCH = (52 * Math.PI) / 180;
 const CAM = { y: 1.75, z: -1.2 };
 const now = () => performance.now() / 1000;
 const M_TO_FT = 3.28084;
+// Home spot: a regulation free throw, rim square to the shooter (rim centre 4.19 m past the line).
+const HOME = { x: 0, z: RELEASE.z + 4.19, yaw: 0 };
 
 const speedFor = (d, h = RIM_Y - RELEASE.y) =>
   Math.sqrt((G * d * d) / (2 * Math.cos(LAUNCH) ** 2 * (d * Math.tan(LAUNCH) - h)));
@@ -29,7 +31,7 @@ const V_MIN = speedFor(2.5);
 const V_MAX = speedFor(10);
 
 const MODES = {
-  still: { label: 'Still', note: 'Rim stays put' },
+  still: { label: 'Still', note: 'Square rim at the free-throw line' },
   drift: { label: 'Drift', note: 'Rim moves between shots' },
   live: { label: 'Live', note: 'Rim never stops moving' },
 };
@@ -86,7 +88,7 @@ export default function ShootingBooth({ active = true }) {
   const soundOn = useRef(true);
   const S = useRef(null); // the whole game state lives here (no re-render per frame)
 
-  const [mode, setMode] = useState('live');
+  const [mode, setMode] = useState('still');
   const [muted, setMuted] = useState(false);
   const [hud, setHud] = useState({ prompt: 'Tap to dribble', dist: 0, angle: 0, power: 0, phase: 'ready', dribbles: 0 });
   const [stats, setStats] = useState({ makes: 0, att: 0, streak: 0, best: 0, last: [] });
@@ -99,8 +101,8 @@ export default function ShootingBooth({ active = true }) {
   if (!S.current) {
     S.current = {
       t: 0,
-      mode: 'live',
-      rim: { x: 0, z: 5.2, yaw: 0 },
+      mode: 'still',
+      rim: { ...HOME },
       from: null, to: null, glide: 1,
       phase: 'ready',          // ready → dribble → set → charge → flight → result
       dribbles: 0, dribT: 0, tapTimes: [],
@@ -112,7 +114,10 @@ export default function ShootingBooth({ active = true }) {
   }
 
   useEffect(() => { window.__hdBooth = S.current; }, []);
-  useEffect(() => { S.current.mode = mode; if (mode === 'still') { S.current.from = null; } }, [mode]);
+  useEffect(() => {
+    const s = S.current; s.mode = mode;
+    if (mode === 'still') { s.from = { ...s.rim }; s.to = { ...HOME }; s.glide = 0; }
+  }, [mode]);
   useEffect(() => { soundOn.current = !muted; }, [muted]);
 
   // ---------- rim motion ----------
@@ -354,13 +359,44 @@ export default function ShootingBooth({ active = true }) {
       ctx.strokeStyle = 'rgba(148,163,184,0.18)'; ctx.lineWidth = 1;
       for (let fx = -14; fx <= 14; fx += 1.2) { const a = P(fx, 0, 14), b2 = P(fx, 3.6, 14); ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b2.x, b2.y); ctx.stroke(); }
       const ft = P(-14, 3.6, 14), ft2 = P(14, 3.6, 14); ctx.beginPath(); ctx.moveTo(ft.x, ft.y); ctx.lineTo(ft2.x, ft2.y); ctx.stroke();
-      // distance lines on the floor (15 / 20 / 3PT / 25 ft)
-      [[4.57, '15 FT'], [6.1, '20 FT'], [7.24, '3PT']].forEach(([z, label]) => {
-        const a = P(-6, 0, z + RELEASE.z), b2 = P(6, 0, z + RELEASE.z);
-        ctx.strokeStyle = label === '3PT' ? 'rgba(249,115,22,0.55)' : 'rgba(226,232,240,0.18)';
-        ctx.lineWidth = label === '3PT' ? 2 : 1; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b2.x, b2.y); ctx.stroke();
-        ctx.fillStyle = label === '3PT' ? 'rgba(249,115,22,0.8)' : 'rgba(226,232,240,0.35)'; ctx.font = '600 10px ui-monospace,monospace'; ctx.textAlign = label === '3PT' ? 'right' : 'left'; ctx.fillText(label, label === '3PT' ? W - 8 : 8, a.y - 3); ctx.textAlign = 'left';
-      });
+      // the half court, laid out from the rim so the lines move and turn with it
+      {
+        const r0 = s.rim;
+        const nx = Math.sin(r0.yaw), nz = Math.cos(r0.yaw);   // rim → baseline
+        const ux = Math.cos(r0.yaw), uz = -Math.sin(r0.yaw);  // along the baseline
+        const at = (fwd, side) => ({ x: r0.x - nx * fwd + ux * side, z: r0.z - nz * fwd + uz * side }); // fwd = toward the shooter
+        const line = (pts, color, width) => {
+          ctx.strokeStyle = color; ctx.lineWidth = width; ctx.beginPath();
+          let on = false;
+          pts.forEach((q) => {
+            if (q.z < CAM.z + 0.4) { on = false; return; }
+            const pp = P(q.x, 0, q.z);
+            if (!on) { ctx.moveTo(pp.x, pp.y); on = true; } else ctx.lineTo(pp.x, pp.y);
+          });
+          ctx.stroke();
+        };
+        const arc = (cf, r, a0, a1, n = 40) => Array.from({ length: n + 1 }, (_, i) => { const t = a0 + (a1 - a0) * (i / n); return at(cf + Math.cos(t) * r, Math.sin(t) * r); });
+        const BASE = -1.6, FT = 4.19, LANE = 2.44;
+        // paint
+        const lane = [at(BASE, -LANE), at(FT, -LANE), at(FT, LANE), at(BASE, LANE)];
+        if (lane.every(q => q.z > CAM.z + 0.4)) {
+          ctx.fillStyle = 'rgba(194,65,12,0.16)'; ctx.beginPath();
+          lane.forEach((q, i) => { const pp = P(q.x, 0, q.z); i ? ctx.lineTo(pp.x, pp.y) : ctx.moveTo(pp.x, pp.y); });
+          ctx.closePath(); ctx.fill();
+        }
+        const white = 'rgba(226,232,240,0.55)';
+        line([at(BASE, -7.6), at(BASE, 7.6)], white, 2);                          // baseline
+        line(lane.concat([lane[0]]), white, 2);                                  // lane
+        line(arc(FT, 1.8, -Math.PI / 2, Math.PI / 2), white, 2);                 // free-throw circle
+        line(arc(0, 1.22, -Math.PI / 2, Math.PI / 2, 20), 'rgba(226,232,240,0.3)', 1.5); // restricted area
+        // three-point line: straight corners, then the arc
+        const corner = 6.71, R3 = 7.24, a3 = Math.acos(corner / R3);
+        const cornerFwd = Math.sin(a3) * R3;
+        const pts3 = [at(BASE, -corner)];
+        for (let i = 0; i <= 60; i++) { const t = -Math.PI / 2 + a3 + (Math.PI - 2 * a3) * (i / 60); pts3.push(at(Math.cos(t) * R3, Math.sin(t) * R3)); }
+        pts3.push(at(BASE, corner));
+        line(pts3, 'rgba(249,115,22,0.75)', 2);
+      }
 
       // hoop
       const { n, B, U } = boardFrame(rim);
@@ -494,7 +530,7 @@ export default function ShootingBooth({ active = true }) {
       <div className="flex items-end justify-between gap-3">
         <div>
           <h2 className="text-2xl font-black italic text-white flex items-center gap-2"><Target className="text-orange-500" /> SHOOTING BOOTH</h2>
-          <p className="text-slate-400 text-xs mt-1">Two dribbles, rise, release. The rim won’t sit still.</p>
+          <p className="text-slate-400 text-xs mt-1">Two dribbles, rise, release. Start at the line, then let the rim move.</p>
         </div>
         <button onClick={() => setMuted(m => !m)} className="p-2.5 rounded-xl bg-slate-800 border border-slate-700 text-slate-300 hover:text-white" aria-label={muted ? 'Sound on' : 'Sound off'}>
           {muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
