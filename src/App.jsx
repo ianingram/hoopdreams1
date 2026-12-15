@@ -7,6 +7,7 @@ import {
   Play, Pause, Clock, FileText, History, MessageSquare, 
   Send, Share2, Crosshair
 } from 'lucide-react';
+import { TEST_PLAYERS, findTestPlayer } from './data/testPlayers.js';
 
 // --- CUSTOM ICONS & DYNAMIC AVATAR ---
 const HoopLogo = ({ className = "" }) => (
@@ -53,6 +54,78 @@ const PlayerAvatar = ({ config, className = "w-24 h-24" }) => {
   );
 };
 
+const assetUrl = (path) => `${import.meta.env.BASE_URL}${path}`;
+
+// Real photo when one exists, SVG avatar when it doesn't (or fails to load).
+const PlayerPhoto = ({ player, className = "w-24 h-24" }) => {
+  const [failed, setFailed] = useState(false);
+  if (!player) return null;
+  if (!player.photo || failed) return <PlayerAvatar config={player.avatar} className={className} />;
+  return <img src={assetUrl(player.photo)} alt={player.name} onError={() => setFailed(true)} className={`rounded-full object-cover bg-slate-800 ${className}`} />;
+};
+
+const CourtPhoto = ({ src, alt }) => {
+  const [failed, setFailed] = useState(false);
+  if (failed) {
+    return (
+      <div className="aspect-[4/3] rounded-xl bg-slate-800 border border-dashed border-slate-700 flex flex-col items-center justify-center text-slate-500 gap-1">
+        <Camera size={22} /><span className="text-[10px] font-bold uppercase tracking-widest">Photo pending</span>
+      </div>
+    );
+  }
+  return <img src={assetUrl(src)} alt={alt} onError={() => setFailed(true)} className="aspect-[4/3] w-full rounded-xl object-cover bg-slate-800" />;
+};
+
+const PlayerSheet = ({ player, onClose }) => (
+  <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-end md:items-center justify-center md:p-4 animate-in fade-in duration-200" onClick={onClose}>
+    <div className="bg-slate-900 border border-slate-700 rounded-t-3xl md:rounded-3xl w-full max-w-lg max-h-[90vh] overflow-y-auto shadow-2xl animate-in slide-in-from-bottom-8 duration-300" onClick={(e) => e.stopPropagation()}>
+      <div className="relative bg-gradient-to-br from-orange-600/30 to-purple-600/30 p-6 pb-5">
+        <button onClick={onClose} className="absolute top-4 right-4 p-2 bg-slate-900/60 hover:bg-slate-800 rounded-full text-slate-300"><X size={18} /></button>
+        {player.isTest && <span className="absolute top-4 left-4 bg-yellow-400 text-slate-900 text-[10px] font-black tracking-widest px-2 py-1 rounded">TEST PROFILE</span>}
+        <div className="flex items-center gap-4 mt-6">
+          <PlayerPhoto player={player} className="w-24 h-24 border-4 border-slate-900 shadow-xl" />
+          <div className="min-w-0">
+            <h3 className="text-xl font-black text-white leading-tight">{player.name}</h3>
+            <p className="text-slate-300 font-mono text-xs mt-1">{player.handle}</p>
+            <p className="text-orange-400 text-xs font-bold mt-2">{player.position} • {player.height} • {player.weight}</p>
+          </div>
+        </div>
+      </div>
+      <div className="p-6 space-y-5">
+        <div className="flex items-start gap-3 text-sm">
+          <MapPin size={18} className="text-orange-500 shrink-0 mt-0.5" />
+          <div><p className="text-white font-bold">{player.homeCourt}</p><p className="text-slate-400 text-xs">{player.borough} • {player.location}</p></div>
+        </div>
+        {player.bio && <p className="text-slate-300 text-sm leading-relaxed">{player.bio}</p>}
+        <div className="grid grid-cols-4 gap-2 text-center">
+          {[['PPG', player.ppg], ['APG', player.apg], ['RPG', player.rpg], ['WIN', `${player.winPct}%`]].map(([k, v]) => (
+            <div key={k} className="bg-slate-800 rounded-xl p-2.5 border border-slate-700/50"><p className="text-[10px] text-slate-400 font-bold">{k}</p><p className="text-lg font-black text-white">{v ?? '—'}</p></div>
+          ))}
+        </div>
+        {player.attributes && (
+          <div className="space-y-2.5">
+            {Object.entries(player.attributes).map(([name, value]) => (
+              <div key={name} className="flex items-center gap-3">
+                <span className="text-xs font-semibold text-slate-400 w-28 text-right">{name}</span>
+                <div className="flex-1 h-2.5 bg-slate-800 rounded-full overflow-hidden"><div className="h-full bg-gradient-to-r from-orange-500 to-purple-500 rounded-full" style={{ width: `${value}%` }} /></div>
+                <span className="text-xs font-mono font-bold text-white w-6">{value}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        {player.courtPhotos && (
+          <div>
+            <h4 className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-3">Courtside</h4>
+            <div className="grid grid-cols-2 gap-3">
+              {player.courtPhotos.map((src, i) => <CourtPhoto key={src} src={src} alt={`${player.name} at ${player.homeCourt} ${i + 1}`} />)}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  </div>
+);
+
 // --- MOCK DATA ---
 const INITIAL_USER = {
   name: "Marcus 'Flash' Johnson",
@@ -90,16 +163,13 @@ const MOCK_MATCHES = [
 ];
 
 const MOCK_LEADERBOARD = [
-  { id: 1, name: "Marcus 'Flash' Johnson", handle: "@marcus_j", location: "New York County", winPct: 82, tokens: 1250, ppg: 18.5, avatar: INITIAL_USER.avatar },
-  { id: 2, name: "Trey 'Buckets' Smith", handle: "@trey_way", location: "Kings County", winPct: 78, tokens: 940, ppg: 22.1, avatar: { bg: '#3b82f6', skinTone: '#78350f', hair: 'fade', hairColor: '#0f172a', jersey: '#ef4444' } },
-  { id: 3, name: "Jordan 'Air' Davis", handle: "@jdavis23", location: "New York County", winPct: 75, tokens: 820, ppg: 16.4, avatar: { bg: '#eab308', skinTone: '#d97706', hair: 'afro', hairColor: '#271003', jersey: '#0f172a' } },
-  { id: 4, name: "Chris 'Handles' Paulson", handle: "@cp_handles", location: "Bronx County", winPct: 71, tokens: 650, ppg: 12.8, avatar: { bg: '#22c55e', skinTone: '#fca5a5', hair: 'headband', hairColor: '#ef4444', jersey: '#ffffff' } },
-  { id: 5, name: "Zion 'Tank' Williams", handle: "@z_tank", location: "Kings County", winPct: 68, tokens: 500, ppg: 24.5, avatar: { bg: '#a855f7', skinTone: '#451a03', hair: 'dreads', hairColor: '#eab308', jersey: '#f97316' } },
+  { id: 1, name: "Marcus 'Flash' Johnson", handle: "@marcus_j", location: "New York County", winPct: 82, tokens: 1250, ppg: 18.5, avatar: INITIAL_USER.avatar, isMe: true },
+  ...TEST_PLAYERS,
 ];
 
 const MOCK_CHAT_MESSAGES = [
-  { id: 1, sender: '@jdavis23', text: "Anyone at Rucker yet? Got a 3v3 looking for one more.", time: "2m ago", isMe: false },
-  { id: 2, sender: '@trey_way', text: "On my way, give me 10 mins.", time: "1m ago", isMe: false },
+  { id: 1, sender: '@silk_okafor', text: "Anyone at Rucker yet? Got a 3v3 looking for one more.", time: "2m ago", isMe: false },
+  { id: 2, sender: '@dtrain_bx', text: "On my way, give me 10 mins.", time: "1m ago", isMe: false },
 ];
 
 const MOCK_LOCATIONS = {
@@ -624,9 +694,9 @@ const MatchesView = ({ user, showToast, onOpenRating, matchRated, onCreateMatch 
       <div className="bg-slate-800 border border-slate-700 rounded-2xl p-5 md:p-6 shadow-lg max-w-2xl mb-8">
         <div className="flex justify-between items-center mb-4">
           <div className="flex items-center gap-4">
-            <PlayerAvatar config={user.avatar} className="w-12 h-12" />
+            <PlayerPhoto player={findTestPlayer('@silk_okafor')} className="w-12 h-12" />
             <div>
-              <p className="text-white font-bold text-base">vs. @jdavis23</p>
+              <p className="text-white font-bold text-base">vs. @silk_okafor</p>
               <p className="text-sm text-slate-400">3-Pt Shootout • Venice Beach</p>
             </div>
           </div>
@@ -645,9 +715,9 @@ const MatchesView = ({ user, showToast, onOpenRating, matchRated, onCreateMatch 
         <div className="absolute top-0 right-0 w-32 h-32 bg-green-500/5 rounded-bl-full pointer-events-none"></div>
         <div className="flex justify-between items-center mb-6">
           <div className="flex items-center gap-4">
-            <PlayerAvatar config={{ bg: '#3b82f6', skinTone: '#78350f', hair: 'fade', hairColor: '#0f172a', jersey: '#ef4444' }} className="w-12 h-12 border-2 border-slate-600" />
+            <PlayerPhoto player={findTestPlayer('@dtrain_bx')} className="w-12 h-12 border-2 border-slate-600" />
             <div>
-              <p className="text-white font-bold text-base">vs. @trey_way</p>
+              <p className="text-white font-bold text-base">vs. @dtrain_bx</p>
               <p className="text-sm text-slate-400">1v1 • Rucker Park</p>
             </div>
           </div>
@@ -657,7 +727,7 @@ const MatchesView = ({ user, showToast, onOpenRating, matchRated, onCreateMatch 
           </div>
         </div>
         {!matchRated ? (
-          <button onClick={() => onOpenRating({ handle: '@trey_way', name: 'Trey Smith' })} className="w-full bg-gradient-to-r from-orange-500 to-orange-600 hover:from-orange-600 hover:to-orange-700 text-white font-bold py-3.5 rounded-xl text-sm transition-colors shadow-lg flex items-center justify-center gap-2">
+          <button onClick={() => onOpenRating({ handle: '@dtrain_bx', name: 'Dante Rivera' })} className="w-full bg-gradient-to-r from-orange-500 to-orange-600 hover:from-orange-600 hover:to-orange-700 text-white font-bold py-3.5 rounded-xl text-sm transition-colors shadow-lg flex items-center justify-center gap-2">
             <Star size={18} fill="currentColor" /> Rate Opponent to Unlock Next Stake
           </button>
         ) : (
@@ -702,18 +772,18 @@ const ObserverView = ({ showToast }) => {
   const [score, setScore] = useState({ A: 14, B: 12 });
   const [selectedPlayer, setSelectedPlayer] = useState(null);
   const [events, setEvents] = useState([
-    { id: 1, time: '04:25', text: "@z_tank scored +2 pts" },
+    { id: 1, time: '04:25', text: "@bigdre_nyc scored +2 pts" },
     { id: 2, time: '04:40', text: "@marcus_j recorded an Assist" }
   ]);
   const [playerStats, setPlayerStats] = useState({
     '@marcus_j': { name: "Marcus 'Flash'", pts: 6, reb: 2, ast: 4 },
-    '@trey_way': { name: "Trey 'Buckets'", pts: 8, reb: 1, ast: 0 },
-    '@z_tank': { name: "Zion 'Tank'", pts: 10, reb: 5, ast: 1 },
-    '@cp_handles': { name: "Chris 'Handles'", pts: 2, reb: 0, ast: 6 }
+    '@dtrain_bx': { name: "Dante 'D-Train'", pts: 8, reb: 1, ast: 0 },
+    '@bigdre_nyc': { name: "Andre 'Big Dre'", pts: 10, reb: 5, ast: 1 },
+    '@twoway_tommy': { name: "Tommy 'Two-Way'", pts: 2, reb: 0, ast: 6 }
   });
 
-  const TEAM_A = [{ handle: '@marcus_j' }, { handle: '@trey_way' }];
-  const TEAM_B = [{ handle: '@z_tank' }, { handle: '@cp_handles' }];
+  const TEAM_A = [{ handle: '@marcus_j' }, { handle: '@dtrain_bx' }];
+  const TEAM_B = [{ handle: '@bigdre_nyc' }, { handle: '@twoway_tommy' }];
 
   const logStat = (action, points = 0) => {
     if (!selectedPlayer) return;
@@ -847,6 +917,7 @@ const PODIUM_STYLES = [
 
 const LeaderboardView = () => {
   const [metric, setMetric] = useState('tokens');
+  const [openPlayer, setOpenPlayer] = useState(null);
   const [zone, setZone] = useState('All Zones');
   const zones = ['All Zones', ...new Set(MOCK_LEADERBOARD.map(p => p.location))];
   const sortedData = MOCK_LEADERBOARD
@@ -879,13 +950,13 @@ const LeaderboardView = () => {
         {podium.map((p, i) => {
           const st = PODIUM_STYLES[i];
           return (
-            <div key={p.id} className={`${st.card} border rounded-2xl p-6 flex flex-col items-center relative transform`}>
+            <button key={p.id} onClick={() => !p.isMe && setOpenPlayer(p)} className={`${st.card} border rounded-2xl p-6 flex flex-col items-center relative transform text-left hover:brightness-110 transition`}>
               <div className={`absolute ${st.badgeClass} font-black italic rounded-full shadow-lg flex items-center gap-1`}>{st.badge}</div>
-              <PlayerAvatar config={p.avatar} className={`${st.avatar} mb-3`} />
+              <PlayerPhoto player={p} className={`${st.avatar} mb-3`} />
               <h3 className={`text-white font-bold text-center leading-tight ${st.name}`}>{p.name}</h3>
               <p className="text-xs text-slate-500 mt-1">{p.location}</p>
               <div className={`font-black mt-2 ${st.value}`}>{fmt(p)}</div>
-            </div>
+            </button>
           );
         })}
       </div>
@@ -893,20 +964,21 @@ const LeaderboardView = () => {
       {rest.length > 0 && (
         <div className="bg-slate-900 border border-slate-800 rounded-2xl divide-y divide-slate-800 md:mt-12">
           {rest.map((p, i) => (
-            <div key={p.id} className="flex items-center gap-4 p-4">
+            <button key={p.id} onClick={() => !p.isMe && setOpenPlayer(p)} className="w-full flex items-center gap-4 p-4 text-left hover:bg-slate-800/60 transition-colors">
               <span className="text-slate-500 font-black italic w-6 text-center">{i + 4}</span>
-              <PlayerAvatar config={p.avatar} className="w-10 h-10" />
+              <PlayerPhoto player={p} className="w-10 h-10" />
               <div className="flex-1 min-w-0">
                 <p className="text-white font-bold text-sm truncate">{p.name}</p>
                 <p className="text-xs text-slate-500 font-mono">{p.handle} • {p.location}</p>
               </div>
               <span className="text-orange-400 font-black font-mono">{fmt(p)}</span>
-            </div>
+            </button>
           ))}
         </div>
       )}
 
       {sortedData.length === 0 && <p className="text-center text-slate-500">No ranked players in this zone yet.</p>}
+      {openPlayer && <PlayerSheet player={openPlayer} onClose={() => setOpenPlayer(null)} />}
     </div>
   );
 };
@@ -1106,7 +1178,7 @@ export default function App() {
         const updatedAttributes = prev.attributes.map(attr => simulatedPeerFeedback[attr.name] ? { ...attr, value: Math.min(99, attr.value + simulatedPeerFeedback[attr.name]) } : attr);
         return { ...prev, attributes: updatedAttributes };
       });
-      showToast("@trey_way rated you back! Your Aura & Riz increased.");
+      showToast("@dtrain_bx rated you back! Your Aura & Riz increased.");
       setCurrentView('profile');
     }, 800);
   };
