@@ -1123,9 +1123,13 @@ const ProfileView = ({ user, showToast, onEditAvatar }) => {
 
 // --- MAIN APP COMPONENT ---
 
+// ?booth=<scene> opens straight into the Shooting Booth at that scene (Moon Racer's Times Square mission frames it so);
+// &embed=1 drops the app's own chrome, so it is only the booth
+const LINK = (() => { try { const q = new URLSearchParams(window.location.search); return { booth: q.get('booth'), embed: q.get('embed') === '1' }; } catch (e) { return {}; } })();
+
 export default function App() {
-  const [showSplash, setShowSplash] = useState(true);
-  const [currentView, setCurrentView] = useState('home');
+  const [showSplash, setShowSplash] = useState(!LINK.booth);
+  const [currentView, setCurrentView] = useState(LINK.booth ? 'booth' : 'home');
   const [user, setUser] = useState(INITIAL_USER);
   const [matches, setMatches] = useState(MOCK_MATCHES);
   const [ratingModalOpponent, setRatingModalOpponent] = useState(null);
@@ -1189,11 +1193,15 @@ export default function App() {
   const tabs = {
     home: <HomeView showToast={showToast} matches={matches} onJoin={handleJoin} onSpectate={handleSpectate} />,
     matches: <MatchesView user={user} showToast={showToast} onOpenRating={setRatingModalOpponent} matchRated={matchRated} onCreateMatch={handleCreateMatch} />,
-    booth: <ShootingBooth active={currentView === 'booth'} />,
+    booth: <ShootingBooth active={currentView === 'booth'} initialScene={LINK.booth} embed={LINK.embed} />,
     observer: <ObserverView showToast={showToast} />,
     rankings: <LeaderboardView />,
     profile: <ProfileView user={user} showToast={showToast} onEditAvatar={() => setCurrentView('avatar-creator')} />,
   };
+
+  if (LINK.embed && LINK.booth) return (
+    <div className="min-h-screen bg-slate-950 font-sans overflow-y-auto">{tabs.booth}</div>
+  );
 
   return (
     <div className="min-h-screen bg-slate-950 font-sans selection:bg-orange-500/30 flex overflow-hidden">

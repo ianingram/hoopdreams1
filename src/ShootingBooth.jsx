@@ -493,7 +493,7 @@ const makeAudio = () => {
   };
 };
 
-export default function ShootingBooth({ active = true }) {
+export default function ShootingBooth({ active = true, initialScene = null, embed = false }) {
   const wrapRef = useRef(null);
   const canvasRef = useRef(null);
   const audioRef = useRef(null);
@@ -502,7 +502,7 @@ export default function ShootingBooth({ active = true }) {
 
   const [mode, setMode] = useState('still');
   const [court, setCourt] = useState('nba');
-  const [scene, setScene] = useState('harlem');
+  const [scene, setScene] = useState(initialScene && SCENES[initialScene] ? initialScene : 'harlem');
   const [skyMode, setSkyMode] = useState('live');           // live: the real sun over the place now · lapse: a day in three minutes
   const skyRef = useRef({ mode: 'live', t0: Date.now(), r0: performance.now() });
   useEffect(() => { skyRef.current = { mode: skyMode, t0: Date.now(), r0: performance.now() }; }, [skyMode]);
@@ -529,6 +529,8 @@ export default function ShootingBooth({ active = true }) {
   const stats = statsAll[level] || EMPTY_STATS;
   const statsRef = useRef(stats);
   useEffect(() => { statsRef.current = stats; }, [stats]);
+  // framed by another page (Moon Racer's Times Square mission): tell it each time the count changes
+  useEffect(() => { if (window.parent !== window) try { window.parent.postMessage({ hoopdreams: 'stats', makes: stats.makes, att: stats.att, streak: stats.streak, best: stats.best }, '*'); } catch (e) {} }, [stats]);
   const setStats = (fn) => setStatsAll(p => { const k = levelRef.current; return { ...p, [k]: typeof fn === 'function' ? fn(p[k] || EMPTY_STATS) : fn }; });
   const [flash, setFlash] = useState(null);
 
