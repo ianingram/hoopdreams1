@@ -150,6 +150,8 @@ const makeAudio = () => {
     rim: () => { tone(620, 0.18, 'square', 0.08); tone(930, 0.12, 'triangle', 0.06); },
     board: () => tone(180, 0.1, 'square', 0.12, -80),
     swish: () => noise(0.35, 0.35, 2500),
+    chime: (hot) => { [660, 880, hot ? 1320 : 1100].forEach((f, i) => setTimeout(() => tone(f, 0.22, 'triangle', 0.09), i * 70)); },
+    whoosh: () => noise(0.5, 0.18, 600),
     unlock: () => get(),
   };
 };
@@ -203,6 +205,7 @@ export default function ShootingBooth({ active = true }) {
       hold: 0, aim: 0, dragX0: 0,
       ball: { x: DRIBBLE.x, y: 1.0, z: DRIBBLE.z, vx: 0, vy: 0, vz: 0 },
       trail: [], touched: false, banked: false, made: false, crossed: null, floorHits: 0, flightT: 0,
+      sparks: [], embers: [], fx: null, netT: 9, slowT: 0, shake: 0, streakNow: 0,
       resultT: 0, rhythm: true,
     };
   }
@@ -338,6 +341,20 @@ export default function ShootingBooth({ active = true }) {
         b.vx *= 0.25; b.vz *= 0.25; b.vy *= 0.5;
         sfx(s.touched ? 'rim' : 'swish');
         if (!s.touched) setTimeout(() => sfx('swish'), 0);
+        // the moment: net snap, a burst off the rim, a ring of light, a beat of slow motion
+        const hot = (s.streakNow || 0) + 1 >= 3;
+        const kind = s.banked ? 'bank' : !s.touched ? 'swish' : 'roll';
+        const pal = { swish: ['#fde68a', '#fbbf24', '#ffffff'], bank: ['#67e8f9', '#22d3ee', '#e0f2fe'], roll: ['#fb923c', '#f97316', '#fed7aa'] }[kind];
+        s.fx = { t: 0, kind, x: rim.x, z: rim.z, hot };
+        s.netT = 0;
+        s.slowT = kind === 'swish' ? 0.32 : 0.18;
+        s.shake = kind === 'swish' ? 5 : 3;
+        const n = kind === 'swish' ? 46 : 30;
+        for (let i = 0; i < n; i++) {
+          const a = Math.random() * Math.PI * 2, sp = rand(1.2, kind === 'swish' ? 3.6 : 2.6);
+          s.sparks.push({ x: rim.x + Math.cos(a) * RIM_R, y: RIM_Y, z: rim.z + Math.sin(a) * RIM_R, vx: Math.cos(a) * sp, vy: rand(0.6, 3.2), vz: Math.sin(a) * sp, life: rand(0.6, 1.1), age: 0, col: pal[i % pal.length], r: rand(0.012, 0.03) });
+        }
+        setTimeout(() => sfx('chime', hot), 60);
       }
     }
 
@@ -384,6 +401,9 @@ export default function ShootingBooth({ active = true }) {
     const r = s.shotRim || s.rim;
     const ft = Math.round(Math.hypot(r.x - RELEASE.x, r.z - RELEASE.z) * M_TO_FT);
     const c = coach();
+    s.streakNow = s.made ? (s.streakNow || 0) + 1 : 0;
+    if (s.streakNow === 3) { c.big = '🔥 ' + c.big; c.small = 'Heating up · ' + c.small; }
+    else if (s.streakNow >= 5) { c.big = '🔥 ' + c.big; c.small = (s.streakNow === 5 ? 'On fire! · ' : `${s.streakNow} straight · `) + c.small; }
     s.lastCoach = { ...c, ft, ball: { ...s.ball }, rim: { ...r } };
     setFlash({ ...c, ft, id: Date.now() });
     setStats(prev => {
@@ -658,7 +678,11 @@ export default function ShootingBooth({ active = true }) {
       ctx.strokeStyle = 'rgba(249,115,22,0.9)'; ctx.beginPath(); ctx.moveTo(s1.x, s1.y); ctx.lineTo(s2.x, s2.y); ctx.lineTo(s3.x, s3.y); ctx.lineTo(s4.x, s4.y); ctx.closePath(); ctx.stroke();
 
       const ring = (y, r) => Array.from({ length: 33 }, (_, i) => { const a = (i / 32) * Math.PI * 2; return { a, ...P(rim.x + Math.cos(a) * r, y, rim.z + Math.sin(a) * r), z: rim.z + Math.sin(a) * r }; });
-      const top = ring(RIM_Y, RIM_R), bot = ring(RIM_Y - 0.42, RIM_R * 0.55);
+      const nt = s.netT;
+      const snap = nt < 2 ? Math.exp(-4 * nt) : 0;
+      const stretch = 1 + 0.55 * snap * Math.cos(nt * 16);
+      const flare = 1 + 0.35 * snap * Math.sin(nt * 16 + 1);
+      const top = ring(RIM_Y, RIM_R), bot = ring(RIM_Y - 0.42 * stretch, RIM_R * 0.55 * flare);
       const drawNet = (front) => {
         ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = 1;
         for (let i = 0; i < 32; i += 2) {
@@ -677,6 +701,40 @@ export default function ShootingBooth({ active = true }) {
       return { drawFront: () => { drawNet(true); drawRim(true); } };
     };
 
+    const drawFx = () => {
+      const s = S.current;
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      // ring of light spreading from the rim
+      if (s.fx && s.fx.t < 0.7) {
+        const k = s.fx.t / 0.7, r = RIM_R + k * (s.fx.kind === 'swish' ? 1.1 : 0.7);
+        const c = P(s.fx.x, RIM_Y, s.fx.z), e = P(s.fx.x + r, RIM_Y, s.fx.z);
+        const col = s.fx.kind === 'bank' ? '103,232,249' : s.fx.kind === 'swish' ? '253,230,138' : '251,146,60';
+        ctx.strokeStyle = `rgba(${col},${(1 - k) * 0.9})`; ctx.lineWidth = Math.max(1.5, 6 * (1 - k));
+        const rx = Math.abs(e.x - c.x);
+        ctx.beginPath(); ctx.ellipse(c.x, c.y, rx, rx * 0.28, 0, 0, Math.PI * 2); ctx.stroke();
+        // a flash at the rim
+        if (s.fx.t < 0.25) {
+          const g = ctx.createRadialGradient(c.x, c.y, 0, c.x, c.y, rx * 2.2 + 10);
+          g.addColorStop(0, `rgba(${col},${0.55 * (1 - s.fx.t / 0.25)})`); g.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = g; ctx.fillRect(c.x - rx * 3 - 20, c.y - rx * 3 - 20, rx * 6 + 40, rx * 6 + 40);
+        }
+      }
+      // sparks
+      s.sparks.forEach((p) => {
+        const q = P(p.x, p.y, p.z), a = 1 - p.age / p.life;
+        ctx.fillStyle = p.col; ctx.globalAlpha = a;
+        ctx.beginPath(); ctx.arc(q.x, q.y, Math.max(1, q.s * p.r), 0, Math.PI * 2); ctx.fill();
+      });
+      // embers off a hot ball
+      s.embers.forEach((p) => {
+        const q = P(p.x, p.y, p.z), a = 1 - p.age / p.life;
+        ctx.globalAlpha = a * 0.9;
+        ctx.fillStyle = p.fire ? (a > 0.5 ? '#fde047' : '#f97316') : '#fb923c';
+        ctx.beginPath(); ctx.arc(q.x, q.y, Math.max(1, q.s * (p.fire ? 0.05 : 0.03) * a), 0, Math.PI * 2); ctx.fill();
+      });
+      ctx.restore();
+    };
+
     const drawBall = () => {
       const s = S.current, b = s.ball;
       // trail
@@ -685,6 +743,11 @@ export default function ShootingBooth({ active = true }) {
       const sh = P(b.x, 0, b.z);
       ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.ellipse(sh.x, sh.y, sh.s * BALL_R, sh.s * BALL_R * 0.3, 0, 0, Math.PI * 2); ctx.fill();
       const p = P(b.x, b.y, b.z), r = p.s * BALL_R;
+      if ((s.streakNow || 0) >= 3 && (s.phase === 'flight' || s.phase === 'set' || s.phase === 'charge')) {
+        const fire = s.streakNow >= 5, gl = ctx.createRadialGradient(p.x, p.y, r * 0.6, p.x, p.y, r * (fire ? 3 : 2.2));
+        gl.addColorStop(0, fire ? 'rgba(253,224,71,0.55)' : 'rgba(251,146,60,0.4)'); gl.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = gl; ctx.beginPath(); ctx.arc(p.x, p.y, r * 3, 0, Math.PI * 2); ctx.fill();
+      }
       const gr = ctx.createRadialGradient(p.x - r * 0.35, p.y - r * 0.35, r * 0.1, p.x, p.y, r);
       gr.addColorStop(0, '#fdba74'); gr.addColorStop(1, '#c2410c');
       ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill();
@@ -705,8 +768,19 @@ export default function ShootingBooth({ active = true }) {
     };
 
     const frame = (ts) => {
-      const dt = Math.min(0.05, (ts - last) / 1000); last = ts;
-      const s = S.current; s.t += dt;
+      const realDt = Math.min(0.05, (ts - last) / 1000); last = ts;
+      const s = S.current;
+      // a beat of slow motion as a make drops through
+      let dt = realDt;
+      if (s.slowT > 0) { s.slowT -= realDt; dt = realDt * 0.3; }
+      s.t += dt;
+      s.netT += dt;
+      // sparks and embers
+      s.sparks.forEach((p) => { p.age += dt; p.vy -= 6 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; p.vx *= 0.985; p.vz *= 0.985; });
+      s.sparks = s.sparks.filter((p) => p.age < p.life && p.y > 0);
+      s.embers.forEach((p) => { p.age += dt; p.y += p.vy * dt; p.x += p.vx * dt; });
+      s.embers = s.embers.filter((p) => p.age < p.life);
+      if (s.fx) { s.fx.t += dt; if (s.fx.t > 1.2) s.fx = null; }
       updateRim(dt);
 
       if (s.phase === 'dribble') {
@@ -732,6 +806,10 @@ export default function ShootingBooth({ active = true }) {
         s.showBarT += dt;
         for (let i = 0; i < 6; i++) stepBall(dt / 6);
         s.trail.push({ x: s.ball.x, y: s.ball.y, z: s.ball.z }); if (s.trail.length > 120) s.trail.shift();
+        if ((s.streakNow || 0) >= 3 && !s.made) {
+          const fire = s.streakNow >= 5;
+          for (let i = 0; i < (fire ? 4 : 2); i++) s.embers.push({ x: s.ball.x + rand(-0.06, 0.06), y: s.ball.y + rand(-0.06, 0.06), z: s.ball.z + rand(-0.06, 0.06), vx: rand(-0.2, 0.2), vy: rand(0.2, 0.8), life: rand(0.25, fire ? 0.6 : 0.4), age: 0, fire });
+        }
         if (s.flightT > 3.2 || s.floorHits >= 2 || s.ball.z > s.rim.z + 4 || s.ball.z < -2) finishShot();
       } else if (s.phase === 'result') {
         s.resultT += dt;
@@ -740,10 +818,14 @@ export default function ShootingBooth({ active = true }) {
       }
 
       ctx.clearRect(0, 0, W, H);
+      ctx.save();
+      if (s.shake > 0.1) { ctx.translate(rand(-s.shake, s.shake), rand(-s.shake, s.shake)); s.shake *= 0.86; }
       const hoop = drawScene();
       if (LEVELS[levelRef.current].drag && Math.abs(S.current.aim) > 0.3) drawAim();
       const behind = S.current.ball.z > S.current.rim.z;
       if (behind) { drawBall(); hoop.drawFront(); } else { hoop.drawFront(); drawBall(); }
+      drawFx();
+      ctx.restore();
 
       // the release bar: a cursor rides the jump; the green window is the top
       {
