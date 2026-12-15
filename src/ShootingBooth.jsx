@@ -145,6 +145,31 @@ function skyPalette(alt) {
 const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const STARS = Array.from({ length: 140 }, (_, i) => ({ u: Math.abs(Math.sin(i * 91.7)) , v: Math.abs(Math.sin(i * 47.3 + 1)), m: 0.4 + Math.abs(Math.sin(i * 13.1)) * 0.6 }));
 
+// ---- Marine One: the VH-92A Patriot (Sikorsky S-92 type) in the white-top livery over Marine green ----
+// Published size: rotor 56 ft 4 in (17.17 m) across, four blades; overall height 15 ft 5 in (4.70 m); width 17 ft 2 in.
+// The fuselage is built as simple solids to those overall sizes; the shapes within them are schematic.
+// Local frame: e = forward (nose), n = right, metres; the rotor hub sits over the cabin.
+const HELI_WHITE = '#f1f1ec', HELI_GREEN = '#2e3a2b', HELI_GLASS = '#1b2731', HELI_DARK = '#20242a';
+const HELI_PARTS = [
+  { k: 'box', e: 0, n: 0, w: 10.6, d: 2.5, y0: 0.55, h: 1.25, col: HELI_GREEN },           // the lower fuselage
+  { k: 'box', e: 0.1, n: 0, w: 10.4, d: 2.45, y0: 1.8, h: 1.15, col: HELI_WHITE },          // the white top
+  { k: 'box', e: 5.9, n: 0, w: 1.4, d: 2.1, y0: 0.7, h: 1.15, col: HELI_GREEN },            // the nose
+  { k: 'box', e: 5.75, n: 0, w: 1.2, d: 2.15, y0: 1.85, h: 0.75, col: HELI_GLASS },         // the cockpit glass
+  { k: 'box', e: 0.4, n: 0, w: 4.6, d: 1.7, y0: 2.95, h: 0.75, col: HELI_WHITE },           // engines and gearbox fairing
+  { k: 'box', e: -7.6, n: 0, w: 5.6, d: 0.95, y0: 2.0, h: 0.85, col: HELI_WHITE },          // the tail boom
+  { k: 'box', e: -7.6, n: 0, w: 5.6, d: 0.97, y0: 1.75, h: 0.3, col: HELI_GREEN },
+  { k: 'box', e: -10.5, n: 0, w: 1.3, d: 0.3, y0: 2.3, h: 2.3, col: HELI_WHITE },           // the tail fin
+  { k: 'box', e: -10.2, n: 0, w: 1.0, d: 3.2, y0: 3.3, h: 0.14, col: HELI_WHITE },          // the stabiliser
+  { k: 'box', e: -0.4, n: 1.55, w: 2.8, d: 0.8, y0: 0.45, h: 0.75, col: HELI_GREEN },       // the sponsons
+  { k: 'box', e: -0.4, n: -1.55, w: 2.8, d: 0.8, y0: 0.45, h: 0.75, col: HELI_GREEN },
+  { k: 'box', e: 4.6, n: 0, w: 0.35, d: 0.3, y0: 0, h: 0.6, col: HELI_DARK },               // the wheels
+  { k: 'box', e: -0.4, n: 1.9, w: 0.5, d: 0.3, y0: 0, h: 0.55, col: HELI_DARK },
+  { k: 'box', e: -0.4, n: -1.9, w: 0.5, d: 0.3, y0: 0, h: 0.55, col: HELI_DARK },
+  { k: 'cyl', e: 0.4, n: 0, r: 0.35, y0: 3.7, h: 0.75, col: HELI_DARK },                    // the rotor mast
+];
+const ROTOR_R = 17.17 / 2, HUB = [0.4, 0, 4.5];
+let HELI_FACES = null;
+
 // ---- world solids → faces (in E,N,U metres). Built once per register. ----
 const hexRgb = (h) => { const n = parseInt(h.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
 function buildWorld(W) {
@@ -253,6 +278,32 @@ const makeAudio = () => {
     swish: () => noise(0.35, 0.35, 2500),
     chime: (hot) => { [660, 880, hot ? 1320 : 1100].forEach((f, i) => setTimeout(() => tone(f, 0.22, 'triangle', 0.09), i * 70)); },
     whoosh: () => noise(0.5, 0.18, 600),
+    // the rotor: filtered noise chopped at blade-pass rate, with a turbine whine over it
+    rotor: (() => {
+      let nodes = null;
+      return (vol, rate) => {
+        const c = get(); if (!c) return;
+        if (!nodes) {
+          if (vol <= 0.001) return;
+          const buf = c.createBuffer(1, c.sampleRate * 2, c.sampleRate), d = buf.getChannelData(0);
+          for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+          const src = c.createBufferSource(); src.buffer = buf; src.loop = true;
+          const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 320;
+          const chop = c.createGain(); chop.gain.value = 0.5;
+          const lfo = c.createOscillator(); lfo.type = 'sawtooth'; lfo.frequency.value = 17;
+          const lfoG = c.createGain(); lfoG.gain.value = 0.5; lfo.connect(lfoG).connect(chop.gain);
+          const whine = c.createOscillator(); whine.type = 'triangle'; whine.frequency.value = 820;
+          const wg = c.createGain(); wg.gain.value = 0.05;
+          const out = c.createGain(); out.gain.value = 0;
+          src.connect(lp).connect(chop).connect(out); whine.connect(wg).connect(out); out.connect(c.destination);
+          src.start(); lfo.start(); whine.start();
+          nodes = { out, lfo, whine, wg };
+        }
+        nodes.out.gain.setTargetAtTime(vol, c.currentTime, 0.1);
+        nodes.lfo.frequency.setTargetAtTime(4 + 13 * rate, c.currentTime, 0.2);
+        nodes.whine.frequency.setTargetAtTime(380 + 520 * rate, c.currentTime, 0.3);
+      };
+    })(),
     unlock: () => get(),
   };
 };
@@ -295,7 +346,7 @@ export default function ShootingBooth({ active = true }) {
   const [flash, setFlash] = useState(null);
 
   if (!audioRef.current) audioRef.current = makeAudio();
-  const sfx = (k) => { if (soundOn.current) audioRef.current[k](); };
+  const sfx = (k, ...a) => { if (soundOn.current) audioRef.current[k](...a); else if (k === 'rotor') audioRef.current.rotor(0, 0); };
 
   // ---------- init state ----------
   if (!S.current) {
@@ -315,6 +366,7 @@ export default function ShootingBooth({ active = true }) {
     };
   }
 
+  useEffect(() => { window.__hdHeli = () => { S.current.heli = { t0: performance.now() }; }; }, []);
   useEffect(() => { window.__hdSkyAt = (ms) => { skyRef.current = { mode: 'lapse', t0: ms, r0: performance.now(), speed: 0 }; }; }, []);
   useEffect(() => { window.__hdBooth = S.current; window.__hdShoot = (msHeld, rhythm = true) => { const st = S.current; st.rhythm = rhythm; st.pressT = now() - msHeld / 1000; st.phase = 'charge'; shoot(); }; }, []);
   useEffect(() => {
@@ -642,6 +694,34 @@ export default function ShootingBooth({ active = true }) {
       x.fillStyle = `rgba(${hazeRGB.join(',')},${hk})`; x.fillRect(0, 0, c.width, c.height);
       tintCache.set(key, c); return c;
     };
+    // the flight: in over the trees, a flare, set down on the grass, idle, spin up, lift and go — about a minute
+    const HELI_LEG = [16, 7, 14, 3, 4, 16];
+    const heliAt = (tt, spot, ahead, right) => {
+      const add = (a, b, k) => ({ e: a.e + b.e * k, n: a.n + b.n * k });
+      const ends = [0]; HELI_LEG.forEach((d) => ends.push(ends[ends.length - 1] + d));
+      if (tt < 0 || tt > ends[6]) return null;
+      const ease = (x) => x * x * (3 - 2 * x);
+      let pos, u, rpm = 1, pitch = 0, phase;
+      if (tt < ends[1]) {                                              // the approach, a curve in from the far side of the Mall
+        const k = tt / HELI_LEG[0], q = 1 - (1 - k) * (1 - k);
+        const a = add(add(spot, ahead, 1400), right, 500), c = add(spot, ahead, 420), b = spot;
+        pos = { e: (1 - q) ** 2 * a.e + 2 * (1 - q) * q * c.e + q * q * b.e, n: (1 - q) ** 2 * a.n + 2 * (1 - q) * q * c.n + q * q * b.n };
+        u = 160 + (26 - 160) * q; pitch = 0.1 * (1 - k) - 0.06 * k; phase = 'approach';
+      } else if (tt < ends[2]) {                                       // the flare and the landing
+        const k = (tt - ends[1]) / HELI_LEG[1]; pos = spot; u = 26 * (1 - ease(k)); pitch = -0.1 * (1 - k); phase = 'landing';
+      } else if (tt < ends[3]) {                                       // on the grass, rotors at idle
+        const k = (tt - ends[2]) / HELI_LEG[2]; pos = spot; u = 0; rpm = 0.55 + 0.45 * (k < 0.15 ? 1 - k / 0.15 : k > 0.85 ? (k - 0.85) / 0.15 : 0); phase = 'down';
+      } else if (tt < ends[4]) { pos = spot; u = 0; rpm = 1; phase = 'spool'; }
+      else if (tt < ends[5]) { const k = (tt - ends[4]) / HELI_LEG[4]; pos = spot; u = 18 * ease(k); phase = 'lift'; }
+      else {                                                           // away, nose down, climbing out to the right
+        const k = (tt - ends[5]) / HELI_LEG[5], q = k * k;
+        const b = add(add(spot, ahead, 1600), right, -900), c = add(spot, ahead, 220);
+        pos = { e: (1 - q) ** 2 * spot.e + 2 * (1 - q) * q * c.e + q * q * b.e, n: (1 - q) ** 2 * spot.n + 2 * (1 - q) * q * c.n + q * q * b.n };
+        u = 18 + 260 * q; pitch = 0.14 * Math.min(1, k * 4); phase = 'depart';
+      }
+      return { ...pos, u, rpm, pitch, phase };
+    };
+
     const drawWorld = (sc, yH) => {
       const s = S.current, Wd = sc.world;
       if (!worldCache.has(Wd)) worldCache.set(Wd, buildWorld(Wd));
@@ -757,6 +837,65 @@ export default function ShootingBooth({ active = true }) {
         const d = Math.hypot(c[0], c[1] - CAM.y, c[2] - CAM.z);
         items.push({ d: d + (f.bias || 0), f, cp });
       }
+      // Marine One drops in every two and a half minutes (or when called)
+      const nowMs = performance.now();
+      if (!s.heli && nowMs - (s.heliLast ?? nowMs - 135000) > 150000) s.heli = { t0: nowMs };
+      if (s.heli) s.heliLast = nowMs;
+      // Marine One, when she is flying
+      if (s.heli) {
+        if (!HELI_FACES) HELI_FACES = buildWorld({ places: [{ parts: () => HELI_PARTS }] });
+        const ahead = { e: -flip, n: 0 }, right = { e: 0, n: flip };
+        const spot = { e: off.e - flip * 56, n: off.n - flip * 14 };   // open grass, ahead and to the left of the court
+        const tt = (performance.now() - s.heli.t0) / 1000;
+        const h = heliAt(tt, spot, ahead, right);
+        if (!h) { s.heli = null; sfx('rotor', 0, 0); }
+        else {
+          // heading follows the track; held while she sits on the grass
+          const h2 = heliAt(tt + 0.25, spot, ahead, right) || h;
+          const ve = h2.e - h.e, vn = h2.n - h.n;
+          const onGround = h.phase === 'landing' || h.phase === 'down' || h.phase === 'spool' || h.phase === 'lift';
+          if (onGround) {
+            // she turns broadside in the flare, so you see her whole length on the grass
+            const want = Math.atan2(right.e, right.n), cur = s.heli.hd ?? want;
+            let dA = ((want - cur + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+            s.heli.hd = cur + dA * 0.04;
+          } else if (Math.hypot(ve, vn) > 0.05) {
+            const want = Math.atan2(ve, vn), cur = s.heli.hd ?? want;
+            let dA = ((want - cur + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+            s.heli.hd = cur + dA * 0.08;
+          }
+          const hd = s.heli.hd ?? Math.atan2(-flip, 0), sh = Math.sin(hd), ch = Math.cos(hd), cp = Math.cos(h.pitch), spp = Math.sin(h.pitch);
+          const X = (q) => { const f = q[0] * cp - q[2] * spp * 0, uu = q[2] * cp + q[0] * -spp; const ff = q[0] * cp + q[2] * spp; return [h.e + ff * sh + q[1] * ch, h.n + ff * ch - q[1] * sh, h.u + uu]; };
+          const XN = (v) => { const ff = v[0] * cp + v[2] * spp, uu = v[2] * cp - v[0] * spp; return [ff * sh + v[1] * ch, ff * ch - v[1] * sh, uu]; };
+          for (const f of HELI_FACES) {
+            const wpts = f.pts.map(X);
+            const cpts = wpts.map((q) => T(q[0], q[1], q[2]));
+            if (cpts.some((q) => q[2] - CAM.z < NEAR)) continue;
+            const c = cpts.reduce((a, q) => [a[0] + q[0] / cpts.length, a[1] + q[1] / cpts.length, a[2] + q[2] / cpts.length], [0, 0, 0]);
+            const wn = XN(f.nrm), nn = TN(wn);
+            if (nn[0] * c[0] + nn[1] * (c[1] - CAM.y) + nn[2] * (c[2] - CAM.z) >= 0) continue;
+            items.push({ d: Math.hypot(c[0], c[1] - CAM.y, c[2] - CAM.z), f: { ...f, nrm: wn }, cp: cpts });
+          }
+          const hub = X(HUB), hc = T(hub[0], hub[1], hub[2]);
+          s.heli.rot = (s.heli.rot || 0) + h.rpm * 0.9;
+          if (hc[2] - CAM.z > NEAR) items.push({ d: Math.hypot(hc[0], hc[1] - CAM.y, hc[2] - CAM.z) - 3, rotor: { X, h, flip } });
+          // downwash: the grass flattens and shimmers in a ring under her when she is low
+          if (h.u < 30 && h.rpm > 0.5) {
+            const gp = T(h.e, h.n, 0);
+            if (gp[2] - CAM.z > NEAR) {
+              const c0 = P(gp[0], 0, gp[2]), rr = c0.s * (ROTOR_R * 1.4) * (1 - h.u / 40);
+              for (let i = 0; i < 3; i++) {
+                const ph = ((s.t * 1.6 + i / 3) % 1), r2 = rr * (0.4 + ph);
+                ctx.strokeStyle = `rgba(225,232,200,${0.35 * (1 - ph) * (1 - h.u / 30)})`; ctx.lineWidth = Math.max(1, c0.s * 0.6);
+                ctx.beginPath(); ctx.ellipse(c0.x, c0.y, r2, r2 * 0.22, 0, 0, Math.PI * 2); ctx.stroke();
+              }
+              ctx.fillStyle = `rgba(0,0,0,${0.25 * (1 - h.u / 30)})`; ctx.beginPath(); ctx.ellipse(c0.x, c0.y, c0.s * 6, c0.s * 1.3, 0, 0, Math.PI * 2); ctx.fill();
+            }
+          }
+          const dist = Math.hypot(hc[0], hc[1] - CAM.y, hc[2] - CAM.z);
+          sfx('rotor', Math.min(0.6, 0.6 * h.rpm * (60 / (60 + dist))), h.rpm);
+        }
+      }
       for (const t of Wd.elms) {
         const b = T(t.e, t.n, 0);
         if (b[2] - CAM.z < 2) continue;
@@ -765,6 +904,37 @@ export default function ShootingBooth({ active = true }) {
       }
       items.sort((a, b) => b.d - a.d);
       for (const it of items) {
+        if (it.rotor) {
+          const { X, h } = it.rotor;
+          const hubW = X(HUB), hp = (() => { const q = T(hubW[0], hubW[1], hubW[2]); return P(q[0], q[1], q[2]); })();
+          const ptAt = (a, r) => { const w = X([HUB[0] + Math.cos(a) * r, HUB[1] + Math.sin(a) * r, HUB[2]]); const q = T(w[0], w[1], w[2]); return q[2] - CAM.z > NEAR ? P(q[0], q[1], q[2]) : null; };
+          const fast = h.rpm > 0.75;
+          // the disc: a faint blur when the blades are at speed
+          const ring = Array.from({ length: 28 }, (_, i) => ptAt((i / 28) * Math.PI * 2, ROTOR_R)).filter(Boolean);
+          if (ring.length > 20) {
+            ctx.fillStyle = `rgba(30,34,38,${fast ? 0.16 : 0.06})`; ctx.beginPath(); ring.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.closePath(); ctx.fill();
+          }
+          // the four blades, smeared when fast
+          const rot = S.current.heli ? S.current.heli.rot : 0;
+          ctx.strokeStyle = `rgba(28,30,34,${fast ? 0.35 : 0.9})`; ctx.lineCap = 'round';
+          ctx.lineWidth = Math.max(1, hp.s * 0.45);
+          for (let b = 0; b < 4; b++) {
+            const a = rot + (b * Math.PI) / 2, tip = ptAt(a, ROTOR_R);
+            if (tip) { ctx.beginPath(); ctx.moveTo(hp.x, hp.y); ctx.lineTo(tip.x, tip.y); ctx.stroke(); }
+          }
+          // the tail rotor and the lights: red beacon on top and below, white strobe
+          const blink = (Math.floor(performance.now() / 700) % 2) === 0, strobe = (performance.now() % 1300) < 90;
+          const lk = 0.35 + 0.65 * night;
+          const lights = [[[0.4, 0, 3.75], blink ? '#ff2a2a' : null, 2.2 * lk], [[0, 0, 0.4], !blink ? '#ff2a2a' : null, 2 * lk], [[-10.9, 0, 4.6], strobe ? '#ffffff' : null, 2.6 * lk]];
+          for (const [lp, col, r] of lights) {
+            if (!col) continue;
+            const w = X(lp), q = T(w[0], w[1], w[2]); if (q[2] - CAM.z < NEAR) continue;
+            const p = P(q[0], q[1], q[2]), R = Math.max(1.5, p.s * 0.5) * r;
+            const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, R * 4); g.addColorStop(0, col); g.addColorStop(1, 'rgba(0,0,0,0)');
+            ctx.fillStyle = g; ctx.fillRect(p.x - R * 4, p.y - R * 4, R * 8, R * 8);
+          }
+          continue;
+        }
         if (it.f) {
           const f = it.f;
           ctx.beginPath(); it.cp.forEach((q, i) => { const pp = P(q[0], q[1], q[2]); i ? ctx.lineTo(pp.x, pp.y) : ctx.moveTo(pp.x, pp.y); }); ctx.closePath();
@@ -1298,6 +1468,7 @@ export default function ShootingBooth({ active = true }) {
             <button onClick={() => setSkyMode('live')} className={`px-3 py-1 rounded-md ${skyMode === 'live' ? 'bg-sky-500 text-white' : 'text-slate-400'}`}>☀ Live</button>
             <button onClick={() => setSkyMode('lapse')} className={`px-3 py-1 rounded-md ${skyMode === 'lapse' ? 'bg-sky-500 text-white' : 'text-slate-400'}`}>⏩ Time-lapse</button>
           </div>
+          <button onClick={() => { audioRef.current.unlock(); S.current.heli = { t0: performance.now() }; }} className="px-3 py-1 rounded-lg font-bold bg-slate-900 border border-slate-800 text-slate-200 hover:border-emerald-500">🚁 Marine One</button>
           {skyInfo && <span className="text-slate-400 font-mono">Washington {skyInfo.time} · sun {skyInfo.alt > 0 ? `${skyInfo.alt}° up` : 'down'}</span>}
         </div>
       )}

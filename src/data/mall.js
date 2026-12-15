@@ -121,6 +121,8 @@ export const MALL = {
     ['Reflecting Pool — Ben’s Guide, GPO (2,029 by 167 ft)', 'https://bensguide.gpo.gov/j-lincoln-memorial'],
     ['The Mall’s elms — NPS (four rows each side, ~600 trees)', 'https://nps.gov/articles/600213.htm'],
     ['The Mall’s widths — Wikipedia (300 ft vista between inner elm rows)', 'https://en.wikipedia.org/wiki/National_Mall'],
+    ['Marine One — VH-92A, U.S. Navy fact file', 'https://www.navy.mil/Resources/Fact-Files/Display-FactFiles/Article/2809749/vh-92a'],
+    ['Marine One — Sikorsky VH-92 (S-92: rotor 56 ft 4 in, height 15 ft 5 in)', 'https://en.wikipedia.org/wiki/Sikorsky_VH-92'],
   ],
-  notes: 'Placed by real latitude and longitude and built to published measurements. Columns are drawn as bands and windows are left out. The Capitol’s wing and roof heights, the Castle’s length, and the spacing of the outer elm rows are schematic.',
+  notes: 'Placed by real latitude and longitude and built to published measurements. Columns are drawn as bands and windows are left out. Marine One is the VH-92A at its published rotor size and height; her fuselage shapes are schematic. The Capitol’s wing and roof heights, the Castle’s length, and the spacing of the outer elm rows are schematic.',
 };
