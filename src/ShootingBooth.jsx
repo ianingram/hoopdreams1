@@ -971,7 +971,7 @@ export default function ShootingBooth({ active = true, initialScene = null, embe
           const msg = '  TIMES SQUARE · NEW YORK · TWO DRIBBLES, RISE, RELEASE · HOOP DREAMS · ', tw = x.measureText(msg).width, ox = -((t * 120) % tw);
           x.fillText(msg, ox, SH / 2); x.fillText(msg, ox + tw, SH / 2);
         } else if (i === 5) {                              // the players
-          const pl = TEST_PLAYERS[Math.floor(t / 4) % TEST_PLAYERS.length];
+          const pl = TEST_PLAYERS[((Math.floor(t / 4) % TEST_PLAYERS.length) + TEST_PLAYERS.length) % TEST_PLAYERS.length];
           const g = x.createLinearGradient(0, 0, 0, SH); g.addColorStop(0, '#111827'); g.addColorStop(1, '#1e3a5f'); x.fillStyle = g; x.fillRect(0, 0, SW, SH);
           x.fillStyle = '#f97316'; x.font = '900 20px system-ui, sans-serif'; x.fillText('ON THE COURT', 16, 30);
           x.fillStyle = '#fff'; x.font = '900 30px system-ui, sans-serif'; x.fillText(pl.name.replace(/'.*?' /, ''), 16, 72);
@@ -1865,7 +1865,7 @@ export default function ShootingBooth({ active = true, initialScene = null, embe
     };
 
     const frame = (ts) => {
-      const realDt = Math.min(0.05, (ts - last) / 1000); last = ts;
+      const realDt = Math.max(0, Math.min(0.05, (ts - last) / 1000)); last = ts;   // a frame stamped before the loop began (it happens in a frame inside another page) is not time going backwards
       const s = S.current;
       // a beat of slow motion as a make drops through
       let dt = realDt;
