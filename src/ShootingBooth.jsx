@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { Target, Volume2, VolumeX, RotateCcw } from 'lucide-react';
 import { MALL, MALL_EAST_SPOT } from './data/mall.js';
+import { TSQ, TSQ_NORTH, TSQ_SOUTH } from './data/tsq.js';
+import { TEST_PLAYERS } from './data/testPlayers.js';
 
 // ---------------------------------------------------------------------------
 // SHOOTING BOOTH
@@ -51,11 +53,15 @@ const SCENES = {
       { key: 'barcelona', label: 'Barcelona',        ground: 0.833 },
       { key: 'sydney',    label: 'Sydney',           ground: 0.807 },
     ] },
-  mall:     { label: 'National Mall · Monument', world: MALL, facing: 'west', active: true, place: 'The National Mall · facing the Washington Monument', sky: 'booth/mall/sky-sunset.jpg', skyBase: 0.86,
+  mall:     { label: 'National Mall · Monument', world: MALL, heli: true, facing: 'west', active: true, place: 'The National Mall · facing the Washington Monument', sky: 'booth/mall/sky-sunset.jpg', skyBase: 0.86,
               sun: { az: 292, el: 6 }, haze: [236, 186, 150], gain: 0.78, grass: ['#c9a47e', '#5a7a3a'],
               court: '#2c5f86', paint: '#a8322a', line: 'rgba(255,255,255,0.92)', oob: '#5d8a3c', light: ['rgba(255,230,180,0.14)', 0.2] },
-  mallEast: { label: 'National Mall · Capitol', world: MALL, facing: 'east', active: true, spot: MALL_EAST_SPOT, sun: { az: 250, el: 34 }, place: 'The National Mall · facing the Capitol', sky: 'booth/mall/sky-afternoon.jpg',
+  mallEast: { label: 'National Mall · Capitol', world: MALL, heli: true, facing: 'east', active: true, spot: MALL_EAST_SPOT, sun: { az: 250, el: 34 }, place: 'The National Mall · facing the Capitol', sky: 'booth/mall/sky-afternoon.jpg',
               court: '#2c5f86', paint: '#a8322a', line: 'rgba(255,255,255,0.92)', oob: '#5d8a3c', light: ['rgba(255,230,180,0.14)', 0.8] },
+  tsqNorth: { label: 'Times Square · Red Steps', world: TSQ, heading: 29, spot: TSQ_NORTH, active: true, place: 'Times Square · facing Duffy Square and the Red Steps', sky: 'booth/mall/sky-afternoon.jpg',
+              court: '#1d2b4a', paint: '#d2491f', line: 'rgba(255,255,255,0.92)', oob: '#77746f', light: ['rgba(255,190,140,0.12)', 0.5] },
+  tsqSouth: { label: 'Times Square · One Times Sq', world: TSQ, heading: 209, spot: TSQ_SOUTH, active: true, place: 'Times Square · facing One Times Square', sky: 'booth/mall/sky-afternoon.jpg',
+              court: '#1d2b4a', paint: '#d2491f', line: 'rgba(255,255,255,0.92)', oob: '#77746f', light: ['rgba(255,190,140,0.12)', 0.5] },
   plain:    { label: 'Plain',    src: null, court: '#1d4a5c', paint: '#9a3412', line: 'rgba(241,245,249,0.8)', oob: '#2b3644', light: null },
 };
 const FENCE_Z = 11;
@@ -305,6 +311,24 @@ function buildWorld(W) {
     }
   };
   W.places.forEach((pl) => { if (pl.parts) pl.parts(pl).forEach(add); });
+  // extruded footprints (counter-clockwise, so the outward normal of an edge a→b is (dy, -dx))
+  if (W.prisms) {
+    const PAL = { glass: ['#4a5a6a', '#56687a', '#3e4c5b', '#6b7d8f'], brick: ['#8a5a46', '#7a4e3e', '#9a6a52', '#6e4a3c'], stone: ['#b9ad98', '#a8a090', '#c7bba4', '#9c9384'], red: ['#c1272d'] };
+    // how close a face is to the square's spine (for the screens' glow at night)
+    const A = W.spine ? W.spine[0] : null, B = W.spine ? W.spine[1] : null;
+    const near = (x, y) => { if (!A) return 999; const ax = B[0] - A[0], ay = B[1] - A[1], t = Math.max(0, Math.min(1, ((x - A[0]) * ax + (y - A[1]) * ay) / (ax * ax + ay * ay))); return Math.hypot(x - A[0] - ax * t, y - A[1] - ay * t); };
+    for (const b of W.prisms) {
+      const pal = PAL[b.k] || PAL.stone, col = pal[Math.floor(b.v * pal.length) % pal.length], rgb = hexRgb(col);
+      const y0 = b.b || 0, y1 = b.h, p = b.p;
+      for (let i = 0; i < p.length; i++) {
+        const a = p[i], c = p[(i + 1) % p.length], L = Math.hypot(c[0] - a[0], c[1] - a[1]) || 1;
+        const mx = (a[0] + c[0]) / 2, my = (a[1] + c[1]) / 2;
+        faces.push({ pts: [[a[0], a[1], y0], [c[0], c[1], y0], [c[0], c[1], y1], [a[0], a[1], y1]], nrm: [(c[1] - a[1]) / L, -(c[0] - a[0]) / L, 0], rgb, glass: b.k === 'glass', glow: Math.exp(-near(mx, my) / 45) });
+      }
+      faces.push({ pts: p.map((q) => [q[0], q[1], y1]), nrm: [0, 0, 1], rgb: rgb.map((v) => Math.round(v * 0.8)), roof: true });
+    }
+    if (W.antenna && W.antenna.at) add({ k: 'cyl', e: W.antenna.at[0], n: W.antenna.at[1], r: 1.6, y0: W.antenna.h0, h: W.antenna.h1 - W.antenna.h0, col: '#9aa2aa' });
+  }
   // park benches: a dark green seat and back, 1.8 m long
   (W.benches || []).forEach((b) => {
     add({ k: 'box', e: b.e, n: b.n, w: 1.8, d: 0.45, y0: 0.42, h: 0.06, col: '#2f4a36' });
@@ -423,6 +447,8 @@ export default function ShootingBooth({ active = true }) {
   useEffect(() => { levelRef.current = level; }, [level]);
   const [statsAll, setStatsAll] = useState({});
   const stats = statsAll[level] || EMPTY_STATS;
+  const statsRef = useRef(stats);
+  useEffect(() => { statsRef.current = stats; }, [stats]);
   const setStats = (fn) => setStatsAll(p => { const k = levelRef.current; return { ...p, [k]: typeof fn === 'function' ? fn(p[k] || EMPTY_STATS) : fn }; });
   const [flash, setFlash] = useState(null);
 
@@ -775,6 +801,61 @@ export default function ShootingBooth({ active = true }) {
       x.fillStyle = `rgba(${hazeRGB.join(',')},${hk})`; x.fillRect(0, 0, c.width, c.height);
       tintCache.set(key, c); return c;
     };
+    // ---- the screens of Times Square: Hoop Dreams on every one (no one's advertising) ----
+    const SW = 320, SH = 160;
+    const screensC = Array.from({ length: 7 }, () => { const c = document.createElement('canvas'); c.width = SW; c.height = SH; return c; });
+    let screensT = -1;
+    const paintScreens = (t) => {
+      if (Math.abs(t - screensT) < 0.033) return; screensT = t;
+      const st = statsRef.current || EMPTY_STATS;
+      const nyNow = new Date(), ny = new Date(nyNow.toLocaleString('en-US', { timeZone: 'America/New_York' }));
+      const nextYear = ny.getFullYear() + 1, days = Math.ceil((new Date(nextYear, 0, 1) - ny) / 86400000);
+      screensC.forEach((c, i) => {
+        const x = c.getContext('2d');
+        x.save();
+        if (i === 0) {                                     // HOOP DREAMS, rolling across a sunset gradient
+          const g = x.createLinearGradient(0, 0, SW, SH); g.addColorStop(0, '#6d28d9'); g.addColorStop(1, '#f97316');
+          x.fillStyle = g; x.fillRect(0, 0, SW, SH);
+          x.fillStyle = '#fff'; x.font = 'italic 900 72px system-ui, sans-serif'; x.textBaseline = 'middle';
+          const tw = x.measureText('HOOP DREAMS · ').width, ox = -((t * 90) % tw);
+          for (let k = 0; k < 3; k++) x.fillText('HOOP DREAMS · ', ox + k * tw, SH / 2);
+        } else if (i === 1) {                              // your scoreboard
+          x.fillStyle = '#050a14'; x.fillRect(0, 0, SW, SH);
+          x.fillStyle = '#f97316'; x.font = '900 26px system-ui, sans-serif'; x.fillText('SHOOTING BOOTH · LIVE', 16, 34);
+          x.fillStyle = '#fff'; x.font = '900 64px ui-monospace, monospace'; x.fillText(`${st.makes}/${st.att}`, 16, 104);
+          x.fillStyle = '#22c55e'; x.font = '800 24px system-ui, sans-serif'; x.fillText(`${st.att ? Math.round(st.makes / st.att * 100) : 0}% · STREAK ${st.streak} · BEST ${st.best}`, 16, 144);
+        } else if (i === 2) {                              // DREAM ON, with a ball bouncing
+          x.fillStyle = '#0b1220'; x.fillRect(0, 0, SW, SH);
+          const by = 30 + Math.abs(Math.sin(t * 3)) * -0 + (1 - Math.abs(Math.sin(t * 3))) * 80;
+          const bx = SW * 0.78; const gr = x.createRadialGradient(bx - 8, by - 8, 4, bx, by, 34); gr.addColorStop(0, '#fdba74'); gr.addColorStop(1, '#c2410c');
+          x.fillStyle = gr; x.beginPath(); x.arc(bx, by, 32, 0, Math.PI * 2); x.fill();
+          x.strokeStyle = '#3b1505'; x.lineWidth = 3; x.beginPath(); x.moveTo(bx - 32, by); x.lineTo(bx + 32, by); x.moveTo(bx, by - 32); x.lineTo(bx, by + 32); x.stroke();
+          x.fillStyle = '#fff'; x.font = 'italic 900 58px system-ui, sans-serif'; x.fillText('DREAM', 14, 70); x.fillStyle = '#f97316'; x.fillText('ON', 14, 132);
+        } else if (i === 3) {                              // light, in moving bands
+          for (let y = 0; y < SH; y += 8) { const h = (t * 60 + y * 2) % 360; x.fillStyle = `hsl(${h},90%,55%)`; x.fillRect(0, y, SW, 8); }
+          x.fillStyle = 'rgba(0,0,0,0.25)'; for (let k = 0; k < SW; k += 6) x.fillRect(k, 0, 2, SH);
+        } else if (i === 4) {                              // the zipper: a news ticker
+          x.fillStyle = '#0a0a0a'; x.fillRect(0, 0, SW, SH);
+          x.fillStyle = '#fbbf24'; x.font = '800 44px ui-monospace, monospace'; x.textBaseline = 'middle';
+          const msg = '  TIMES SQUARE · NEW YORK · TWO DRIBBLES, RISE, RELEASE · HOOP DREAMS · ', tw = x.measureText(msg).width, ox = -((t * 120) % tw);
+          x.fillText(msg, ox, SH / 2); x.fillText(msg, ox + tw, SH / 2);
+        } else if (i === 5) {                              // the players
+          const pl = TEST_PLAYERS[Math.floor(t / 4) % TEST_PLAYERS.length];
+          const g = x.createLinearGradient(0, 0, 0, SH); g.addColorStop(0, '#111827'); g.addColorStop(1, '#1e3a5f'); x.fillStyle = g; x.fillRect(0, 0, SW, SH);
+          x.fillStyle = '#f97316'; x.font = '900 20px system-ui, sans-serif'; x.fillText('ON THE COURT', 16, 30);
+          x.fillStyle = '#fff'; x.font = '900 30px system-ui, sans-serif'; x.fillText(pl.name.replace(/'.*?' /, ''), 16, 72);
+          x.fillStyle = '#93c5fd'; x.font = '700 22px system-ui, sans-serif'; x.fillText(`${pl.handle} · ${pl.position}`, 16, 104);
+          x.fillStyle = '#fbbf24'; x.font = '900 26px ui-monospace, monospace'; x.fillText(`${pl.ppg} PPG · ${pl.winPct}% WIN`, 16, 142);
+        } else {                                           // counting down to the Ball
+          x.fillStyle = '#020617'; x.fillRect(0, 0, SW, SH);
+          for (let k = 0; k < 30; k++) { const sx = (k * 97 + t * 40) % SW, sy = (k * 53) % SH; x.fillStyle = `rgba(255,255,255,${0.3 + 0.7 * Math.abs(Math.sin(t * 3 + k))})`; x.fillRect(sx, sy, 2, 2); }
+          x.fillStyle = '#fde68a'; x.font = '900 70px system-ui, sans-serif'; x.fillText(String(nextYear), 16, 84);
+          x.fillStyle = '#fff'; x.font = '800 26px system-ui, sans-serif'; x.fillText(`${days} DAYS TO THE BALL DROP`, 16, 132);
+        }
+        x.restore();
+      });
+    };
+
     // the flight: in over the trees, a flare, set down on the grass, idle, spin up, lift and go — about a minute
     const HELI_LEG = [16, 7, 14, 3, 4, 16];
     const heliAt = (tt, spot, ahead, right) => {
@@ -808,11 +889,14 @@ export default function ShootingBooth({ active = true }) {
       if (!worldCache.has(Wd)) worldCache.set(Wd, buildWorld(Wd));
       const faces = worldCache.get(Wd);
       const r0 = s.rim, ny = Math.sin(r0.yaw), nz = Math.cos(r0.yaw), ux = Math.cos(r0.yaw), uz = -Math.sin(r0.yaw);
+      // which way the shooter faces (degrees from true north): the hoop is straight ahead
+      const hdg = ((sc.heading ?? (sc.facing === 'east' ? 90 : 270)) * Math.PI) / 180;
+      const AE = Math.sin(hdg), AN = Math.cos(hdg), RE = Math.cos(hdg), RN = -Math.sin(hdg);
       const flip = sc.facing === 'east' ? -1 : 1;
       // world (east, north, up) → booth space: east runs toward the shooter when facing west
       const off = sc.spot || { e: 0, n: 0 };
-      const T = (e, n, u) => { const f = (e - off.e) * flip, sd = (n - off.n) * flip; return [r0.x - ny * f + ux * sd, u, r0.z - nz * f + uz * sd]; };
-      const TN = (v) => { const f = v[0] * flip, sd = v[1] * flip; return [-ny * f + ux * sd, v[2], -nz * f + uz * sd]; };
+      const T = (e, n, u) => { const de = e - off.e, dn = n - off.n, f = -(de * AE + dn * AN), sd = de * RE + dn * RN; return [r0.x - ny * f + ux * sd, u, r0.z - nz * f + uz * sd]; };
+      const TN = (v) => { const f = -(v[0] * AE + v[1] * AN), sd = v[0] * RE + v[1] * RN; return [-ny * f + ux * sd, v[2], -nz * f + uz * sd]; };
       let sun = sc.sun || Wd.sun, gain = sc.gain || 1, pal = null, night = 0;
       if (sc.active) {
         const sk = skyRef.current;
@@ -883,7 +967,8 @@ export default function ShootingBooth({ active = true }) {
       const gg = ctx.createLinearGradient(0, yH, 0, H);
       if (pal) {
         const gr = (c) => `rgb(${c.map((v) => Math.round(v * gain)).join(',')})`;
-        gg.addColorStop(0, `rgb(${HAZE.join(',')})`); gg.addColorStop(0.08, gr([110, 145, 73])); gg.addColorStop(1, gr([93, 138, 60]));
+        const gf = Wd.ground ? Wd.ground.far : [110, 145, 73], gn = Wd.ground ? Wd.ground.near : [93, 138, 60];
+        gg.addColorStop(0, `rgb(${HAZE.join(',')})`); gg.addColorStop(0.08, gr(gf)); gg.addColorStop(1, gr(gn));
       } else { gg.addColorStop(0, sc.grass ? sc.grass[0] : '#a9b79a'); gg.addColorStop(0.08, sc.grass ? sc.grass[1] : '#6e9149'); gg.addColorStop(1, sc.oob); }
       ctx.fillStyle = gg; ctx.fillRect(0, yH, W, H - yH);
 
@@ -903,30 +988,67 @@ export default function ShootingBooth({ active = true }) {
         ctx.closePath(); ctx.fill();
       };
       // mowing stripes down the central panel, the gravel walks, the Reflecting Pool
-      for (let k = -6; k < 6; k++) if (k % 2 === 0) { const n0 = off.n + k * 7; groundPoly([[-3200, n0], [3200, n0], [3200, n0 + 7], [-3200, n0 + 7]], 'rgba(255,255,255,0.05)'); }
-      Wd.walks.forEach((wk) => groundPoly([[-200, wk.n - wk.w / 2], [1500, wk.n - wk.w / 2], [1500, wk.n + wk.w / 2], [-200, wk.n + wk.w / 2]], wk.col || 'rgba(214,201,170,0.75)'));
+      if (Wd.walks) for (let k = -6; k < 6; k++) if (k % 2 === 0) { const n0 = off.n + k * 7; groundPoly([[-3200, n0], [3200, n0], [3200, n0 + 7], [-3200, n0 + 7]], 'rgba(255,255,255,0.05)'); }
+      // streets and plazas: asphalt along each street's centre line, paving in the plazas
+      if (Wd.plazas) Wd.plazas.forEach((pz) => groundPoly(pz, `rgba(${Math.round(176 * gain)},${Math.round(170 * gain)},${Math.round(160 * gain)},0.9)`));
+      if (Wd.roads) Wd.roads.forEach((rd) => {
+        const col = rd.plaza ? `rgba(${Math.round(170 * gain)},${Math.round(164 * gain)},${Math.round(154 * gain)},0.95)` : `rgba(${Math.round(58 * gain)},${Math.round(60 * gain)},${Math.round(64 * gain)},0.97)`;
+        for (let i = 0; i < rd.p.length - 1; i++) {
+          const a = rd.p[i], b = rd.p[i + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, ox = (-(b[1] - a[1]) / L) * rd.w / 2, oy = ((b[0] - a[0]) / L) * rd.w / 2;
+          groundPoly([[a[0] + ox, a[1] + oy], [b[0] + ox, b[1] + oy], [b[0] - ox, b[1] - oy], [a[0] - ox, a[1] - oy]], col);
+        }
+      });
+      (Wd.walks || []).forEach((wk) => groundPoly([[-200, wk.n - wk.w / 2], [1500, wk.n - wk.w / 2], [1500, wk.n + wk.w / 2], [-200, wk.n + wk.w / 2]], wk.col || 'rgba(214,201,170,0.75)'));
       Wd.places.forEach((pl) => { if (pl.flat) { const f = pl.flat; groundPoly([[pl.e - f.w / 2, pl.n - f.d / 2], [pl.e + f.w / 2, pl.n - f.d / 2], [pl.e + f.w / 2, pl.n + f.d / 2], [pl.e - f.w / 2, pl.n + f.d / 2]], f.col); } });
 
       // solids and trees, far to near
       const items = [];
+      const clipNear = (cp) => {
+        const out = [];
+        for (let i = 0; i < cp.length; i++) {
+          const a = cp[i], b = cp[(i + 1) % cp.length], za = a[2] - CAM.z, zb = b[2] - CAM.z;
+          if (za >= NEAR) out.push(a);
+          if ((za >= NEAR) !== (zb >= NEAR)) { const t = (NEAR - za) / (zb - za); out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, CAM.z + NEAR]); }
+        }
+        return out;
+      };
       for (const f of faces) {
-        const cp = f.pts.map((q) => T(q[0], q[1], q[2]));
-        if (cp.some((q) => q[2] - CAM.z < NEAR)) continue;
+        let cp = f.pts.map((q) => T(q[0], q[1], q[2]));
+        if (cp.every((q) => q[2] - CAM.z < NEAR)) continue;
+        if (cp.some((q) => q[2] - CAM.z < NEAR)) { cp = clipNear(cp); if (cp.length < 3) continue; }
         const c = cp.reduce((a, q) => [a[0] + q[0] / cp.length, a[1] + q[1] / cp.length, a[2] + q[2] / cp.length], [0, 0, 0]);
         const nn = TN(f.nrm);
         if (nn[0] * c[0] + nn[1] * (c[1] - CAM.y) + nn[2] * (c[2] - CAM.z) >= 0) continue;   // facing away
         const d = Math.hypot(c[0], c[1] - CAM.y, c[2] - CAM.z);
         items.push({ d: d + (f.bias || 0), f, cp });
       }
+      // the screens: quads on the faces round the square, drawn with their pictures mapped on
+      if (Wd.screens) {
+        paintScreens(s.t);
+        for (const sc2 of Wd.screens) {
+          const a = sc2.a, b = sc2.b, L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nE = (b[1] - a[1]) / L, nN = -(b[0] - a[0]) / L, o = 0.25;
+          const ins = 0.06, ax = a[0] + (b[0] - a[0]) * ins + nE * o, ay = a[1] + (b[1] - a[1]) * ins + nN * o, bx = b[0] - (b[0] - a[0]) * ins + nE * o, by = b[1] - (b[1] - a[1]) * ins + nN * o;
+          const corners = [[ax, ay, sc2.y1], [bx, by, sc2.y1], [bx, by, sc2.y0], [ax, ay, sc2.y0]].map((q) => T(q[0], q[1], q[2]));   // TL, TR, BR, BL
+          if (corners.some((q) => q[2] - CAM.z < NEAR)) continue;
+          const c = corners.reduce((m, q) => [m[0] + q[0] / 4, m[1] + q[1] / 4, m[2] + q[2] / 4], [0, 0, 0]), nn = TN([nE, nN, 0]);
+          if (nn[0] * c[0] + nn[1] * (c[1] - CAM.y) + nn[2] * (c[2] - CAM.z) >= 0) continue;
+          items.push({ d: Math.hypot(c[0], c[1] - CAM.y, c[2] - CAM.z) - 0.6, screen: { cv: screensC[sc2.c % screensC.length], q: corners.map((q) => P(q[0], q[1], q[2])), w: L } });
+        }
+        if (Wd.ball) {
+          const bq = T(Wd.ball[0], Wd.ball[1], 127);
+          if (bq[2] - CAM.z > NEAR) items.push({ d: Math.hypot(bq[0], bq[1] - CAM.y, bq[2] - CAM.z) - 2, ball: bq });
+        }
+      }
       // Marine One drops in every two and a half minutes (or when called)
       const nowMs = performance.now();
-      if (!s.heli && nowMs - (s.heliLast ?? nowMs - 135000) > 150000) s.heli = { t0: nowMs };
+      if (!sc.heli) s.heli = null;
+      if (sc.heli && !s.heli && nowMs - (s.heliLast ?? nowMs - 135000) > 150000) s.heli = { t0: nowMs };
       if (s.heli) s.heliLast = nowMs;
       // Marine One, when she is flying
       if (s.heli) {
         if (!HELI_FACES) HELI_FACES = [...buildHeli(), ...heliSponsons()];
-        const ahead = { e: -flip, n: 0 }, right = { e: 0, n: flip };
-        const spot = { e: off.e - flip * 56, n: off.n - flip * 14 };   // open grass, ahead and to the left of the court
+        const ahead = { e: AE, n: AN }, right = { e: RE, n: RN };
+        const spot = { e: off.e + AE * 56 - RE * 14, n: off.n + AN * 56 - RN * 14 };   // open grass, ahead and to the left of the court
         const tt = (performance.now() - s.heli.t0) / 1000;
         const h = heliAt(tt, spot, ahead, right);
         if (!h) { s.heli = null; sfx('rotor', 0, 0); }
@@ -995,6 +1117,32 @@ export default function ShootingBooth({ active = true }) {
       }
       items.sort((a, b) => b.d - a.d);
       for (const it of items) {
+        if (it.screen) {
+          const [tl, tr, br, bl] = it.screen.q, cv = it.screen.cv;
+          ctx.save();
+          ctx.beginPath(); ctx.moveTo(tl.x, tl.y); ctx.lineTo(tr.x, tr.y); ctx.lineTo(br.x, br.y); ctx.lineTo(bl.x, bl.y); ctx.closePath();
+          ctx.fillStyle = '#05070c'; ctx.fill(); ctx.clip();
+          // map the picture onto the quad (an affine fit is close enough at these sizes); tile it if the screen is long
+          const reps = Math.max(1, Math.round(it.screen.w / 24));
+          for (let k = 0; k < reps; k++) {
+            const u0 = k / reps, u1 = (k + 1) / reps;
+            const p0 = { x: tl.x + (tr.x - tl.x) * u0, y: tl.y + (tr.y - tl.y) * u0 }, p1 = { x: tl.x + (tr.x - tl.x) * u1, y: tl.y + (tr.y - tl.y) * u1 };
+            const q0 = { x: bl.x + (br.x - bl.x) * u0, y: bl.y + (br.y - bl.y) * u0 };
+            ctx.save(); ctx.globalAlpha = 0.78 + 0.22 * night;
+            ctx.transform((p1.x - p0.x) / cv.width, (p1.y - p0.y) / cv.width, (q0.x - p0.x) / cv.height, (q0.y - p0.y) / cv.height, p0.x, p0.y);
+            ctx.drawImage(cv, 0, 0); ctx.restore();
+          }
+          ctx.restore();
+          continue;
+        }
+        if (it.ball) {
+          const bp = P(it.ball[0], it.ball[1], it.ball[2]), R = Math.max(2, bp.s * 1.85);
+          const hue = (s.t * 40) % 360, g = ctx.createRadialGradient(bp.x, bp.y, 0, bp.x, bp.y, R * (3 + 5 * night));
+          g.addColorStop(0, `hsla(${hue},90%,85%,${0.6 + 0.4 * night})`); g.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = g; ctx.fillRect(bp.x - R * 8, bp.y - R * 8, R * 16, R * 16);
+          ctx.fillStyle = `hsl(${hue},80%,88%)`; ctx.beginPath(); ctx.arc(bp.x, bp.y, R, 0, Math.PI * 2); ctx.fill();
+          continue;
+        }
         if (it.rotor) {
           const { X, h } = it.rotor;
           const hubW = X(HUB), hp = (() => { const q = T(hubW[0], hubW[1], hubW[2]); return P(q[0], q[1], q[2]); })();
@@ -1055,6 +1203,9 @@ export default function ShootingBooth({ active = true }) {
           // after dark the white monuments are floodlit
           if (night > 0 && !f.gloss && f.rgb[0] + f.rgb[1] + f.rgb[2] > 630) k = k * (1 - night) + night * (0.82 + 0.12 * Math.abs(f.nrm[2] < 0.5 ? 1 : 0.3));
           if (f.gloss && night > 0) k = Math.max(k, 0.3 * night);
+          // the city at night: lit windows in the towers, and the signs' glow on the faces round the square
+          if (f.glass) k += 0.12 * gain;
+          if (night > 0 && !f.roof && f.glow !== undefined) k = Math.max(k, night * (0.24 + 0.55 * f.glow));
           let spec = 0;
           if (f.gloss) {
             // a gloss highlight on the paint: the sun reflected toward the eye
@@ -1066,6 +1217,27 @@ export default function ShootingBooth({ active = true }) {
           const c = haze(f.rgb.map((v) => Math.min(255, v * k + spec)), it.d);
           ctx.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`; ctx.fill();
           ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = 0.6; ctx.stroke();   // seal hairline gaps
+          // the city's facades: a line at every floor (3.6 m), mullions on the glass, and lit floors after dark
+          if (f.glow !== undefined && it.cp.length === 4 && it.d < 320) {
+            const q = it.cp.map((v) => P(v[0], v[1], v[2]));          // [bottom a, bottom b, top b, top a]
+            const ht = f.pts[2][2] - f.pts[0][2], nF = Math.min(70, Math.floor(ht / 3.6));
+            if (nF >= 2 && Math.abs(q[3].y - q[0].y) > nF * 2.2) {
+              const lit = night > 0.2;
+              ctx.lineWidth = 1;
+              ctx.strokeStyle = lit ? `rgba(255,214,150,${0.22 * night})` : 'rgba(0,0,0,0.13)';
+              ctx.beginPath();
+              for (let k = 1; k < nF; k++) {
+                if (lit && ((k * 7 + Math.floor(f.pts[0][0])) % 3 === 0)) continue;   // not every floor is working late
+                const t = k / nF, l = { x: q[0].x + (q[3].x - q[0].x) * t, y: q[0].y + (q[3].y - q[0].y) * t }, r = { x: q[1].x + (q[2].x - q[1].x) * t, y: q[1].y + (q[2].y - q[1].y) * t };
+                ctx.moveTo(l.x, l.y); ctx.lineTo(r.x, r.y);
+              }
+              if (f.glass) {
+                const wdt = Math.hypot(f.pts[1][0] - f.pts[0][0], f.pts[1][1] - f.pts[0][1]), nM = Math.min(40, Math.floor(wdt / 1.6));
+                for (let k = 1; k < nM; k++) { const t = k / nM; ctx.moveTo(q[0].x + (q[1].x - q[0].x) * t, q[0].y + (q[1].y - q[0].y) * t); ctx.lineTo(q[3].x + (q[2].x - q[3].x) * t, q[3].y + (q[2].y - q[3].y) * t); }
+              }
+              ctx.stroke();
+            }
+          }
         } else {
           const t = it.tree, b = it.b, sd = t.seed;
           const nSpr = (Wd.elmSprites || []).length;
