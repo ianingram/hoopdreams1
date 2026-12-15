@@ -51,10 +51,10 @@ const SCENES = {
       { key: 'barcelona', label: 'Barcelona',        ground: 0.833 },
       { key: 'sydney',    label: 'Sydney',           ground: 0.807 },
     ] },
-  mall:     { label: 'National Mall · Monument', world: MALL, facing: 'west', place: 'The National Mall · the Washington Monument at sunset', sky: 'booth/mall/sky-sunset.jpg', skyBase: 0.86,
+  mall:     { label: 'National Mall · Monument', world: MALL, facing: 'west', active: true, place: 'The National Mall · facing the Washington Monument', sky: 'booth/mall/sky-sunset.jpg', skyBase: 0.86,
               sun: { az: 292, el: 6 }, haze: [236, 186, 150], gain: 0.78, grass: ['#c9a47e', '#5a7a3a'],
               court: '#2c5f86', paint: '#a8322a', line: 'rgba(255,255,255,0.92)', oob: '#5d8a3c', light: ['rgba(255,230,180,0.14)', 0.2] },
-  mallEast: { label: 'National Mall · Capitol', world: MALL, facing: 'east', spot: MALL_EAST_SPOT, sun: { az: 250, el: 34 }, place: 'The National Mall · facing the Capitol', sky: 'booth/mall/sky-afternoon.jpg',
+  mallEast: { label: 'National Mall · Capitol', world: MALL, facing: 'east', active: true, spot: MALL_EAST_SPOT, sun: { az: 250, el: 34 }, place: 'The National Mall · facing the Capitol', sky: 'booth/mall/sky-afternoon.jpg',
               court: '#2c5f86', paint: '#a8322a', line: 'rgba(255,255,255,0.92)', oob: '#5d8a3c', light: ['rgba(255,230,180,0.14)', 0.8] },
   plain:    { label: 'Plain',    src: null, court: '#1d4a5c', paint: '#9a3412', line: 'rgba(241,245,249,0.8)', oob: '#2b3644', light: null },
 };
@@ -113,6 +113,37 @@ const MODES = {
   drift: { label: 'Drift', note: 'Rim moves between shots' },
   live: { label: 'Live', note: 'Rim never stops moving' },
 };
+
+// ---- the active sky, as in Moon Racer (index.html: sunAngles, paintSky) ----
+// Where the sun is for a place and a moment: day angle, declination, equation of time, hour angle.
+// Good to well under a degree. Then three palettes, day, dusk and night, blended by the sun's height.
+function sunAngles(date, lat, lon) {
+  const rad = Math.PI / 180, deg = 180 / Math.PI;
+  const d = date.getTime() / 86400000 - 10957.5;
+  const L = (280.460 + 0.9856474 * d) % 360, g = ((357.528 + 0.9856003 * d) % 360) * rad;
+  const lam = (L + 1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g)) * rad, eps = (23.439 - 0.0000004 * d) * rad;
+  const ra = Math.atan2(Math.cos(eps) * Math.sin(lam), Math.cos(lam)) * deg, dec = Math.asin(Math.sin(eps) * Math.sin(lam));
+  const gmst = (18.697374558 + 24.06570982441908 * d) % 24, lst = ((gmst * 15 + lon) % 360 + 360) % 360;
+  const H = ((lst - ra + 540) % 360 - 180) * rad, la = lat * rad;
+  const alt = Math.asin(Math.sin(la) * Math.sin(dec) + Math.cos(la) * Math.cos(dec) * Math.cos(H));
+  let az = Math.atan2(Math.sin(H), Math.cos(H) * Math.sin(la) - Math.tan(dec) * Math.cos(la));
+  az = (az * deg + 180) % 360;
+  return { alt: alt * deg, az: (az + 360) % 360 };
+}
+const SKY_DAY = { zenith: [63, 127, 166], high: [121, 179, 205], mid: [168, 212, 228], low: [203, 230, 236], band: [230, 223, 201] };
+const SKY_DUSK = { zenith: [22, 34, 86], high: [86, 68, 142], mid: [206, 104, 132], low: [248, 138, 82], band: [255, 196, 64] };
+const SKY_NIGHT = { zenith: [8, 12, 30], high: [14, 22, 44], mid: [24, 34, 58], low: [36, 46, 70], band: [58, 64, 82] };
+const mixC = (a, b, k) => a.map((v, i) => Math.round(v + (b[i] - v) * k));
+function skyPalette(alt) {
+  const warmth = Math.max(-1, Math.min(1, alt / 18));
+  const below = Math.max(0, Math.min(1, -alt / 12));
+  const span = 0.6, near = Math.max(0, Math.min(1, (span - Math.abs(warmth)) / span)), hw = near * near * (3 - 2 * near);
+  const out = {};
+  for (const k in SKY_DAY) out[k] = mixC(mixC(SKY_DAY[k], SKY_DUSK[k], hw), SKY_NIGHT[k], below);
+  return out;
+}
+const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const STARS = Array.from({ length: 140 }, (_, i) => ({ u: Math.abs(Math.sin(i * 91.7)) , v: Math.abs(Math.sin(i * 47.3 + 1)), m: 0.4 + Math.abs(Math.sin(i * 13.1)) * 0.6 }));
 
 // ---- world solids → faces (in E,N,U metres). Built once per register. ----
 const hexRgb = (h) => { const n = parseInt(h.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
@@ -236,6 +267,10 @@ export default function ShootingBooth({ active = true }) {
   const [mode, setMode] = useState('still');
   const [court, setCourt] = useState('nba');
   const [scene, setScene] = useState('harlem');
+  const [skyMode, setSkyMode] = useState('live');           // live: the real sun over the place now · lapse: a day in three minutes
+  const skyRef = useRef({ mode: 'live', t0: Date.now(), r0: performance.now() });
+  useEffect(() => { skyRef.current = { mode: skyMode, t0: Date.now(), r0: performance.now() }; }, [skyMode]);
+  const [skyInfo, setSkyInfo] = useState(null);
   const [spot, setSpot] = useState(0);
   const spotRef = useRef(0);
   const [inRow, setInRow] = useState(0);
@@ -280,6 +315,7 @@ export default function ShootingBooth({ active = true }) {
     };
   }
 
+  useEffect(() => { window.__hdSkyAt = (ms) => { skyRef.current = { mode: 'lapse', t0: ms, r0: performance.now(), speed: 0 }; }; }, []);
   useEffect(() => { window.__hdBooth = S.current; window.__hdShoot = (msHeld, rhythm = true) => { const st = S.current; st.rhythm = rhythm; st.pressT = now() - msHeld / 1000; st.phase = 'charge'; shoot(); }; }, []);
   useEffect(() => {
     sceneRef.current = scene;
@@ -292,6 +328,7 @@ export default function ShootingBooth({ active = true }) {
     };
     if (sc.src) load(scene, sc.src);
     if (sc.sky) load(`sky:${sc.sky}`, sc.sky);
+    if (sc.active) ['booth/mall/sky-afternoon.jpg', 'booth/mall/sky-sunset.jpg'].forEach((f) => load(`sky:${f}`, f));
     if (sc.world && sc.world.elmSprites) sc.world.elmSprites.forEach((f, i) => load(`elm:${i}`, f));
     if (sc.ports) sc.ports.forEach((pt) => load(`port:${pt.key}`, `booth/cruise/${pt.key}.jpg`));
   }, [scene]);
@@ -594,7 +631,8 @@ export default function ShootingBooth({ active = true }) {
     // painted elms, tinted per scene and per distance band (haze and evening light), cached
     const tintCache = new Map();
     const tintedElm = (sc, i, band, hazeRGB, hk, gain) => {
-      const key = `${sc.label}|${i}|${band}`;
+      const key = `${sc.label}|${i}|${band}|${Math.round(gain * 20)}|${hazeRGB.map((v) => v >> 4).join(',')}`;
+      if (tintCache.size > 400) tintCache.clear();
       if (tintCache.has(key)) return tintCache.get(key);
       const src = imgs.current[`elm:${i}`]; if (!src) return null;
       const c = document.createElement('canvas'); c.width = src.width; c.height = src.height;
@@ -614,15 +652,62 @@ export default function ShootingBooth({ active = true }) {
       const off = sc.spot || { e: 0, n: 0 };
       const T = (e, n, u) => { const f = (e - off.e) * flip, sd = (n - off.n) * flip; return [r0.x - ny * f + ux * sd, u, r0.z - nz * f + uz * sd]; };
       const TN = (v) => { const f = v[0] * flip, sd = v[1] * flip; return [-ny * f + ux * sd, v[2], -nz * f + uz * sd]; };
-      const sun = sc.sun || Wd.sun, sunA = (sun.az * Math.PI) / 180, sunE = (sun.el * Math.PI) / 180, gain = sc.gain || 1;
+      let sun = sc.sun || Wd.sun, gain = sc.gain || 1, pal = null, night = 0;
+      if (sc.active) {
+        const sk = skyRef.current;
+        const when = sk.mode === 'lapse' ? new Date(sk.t0 + (performance.now() - sk.r0) * (sk.speed ?? 480)) : new Date();
+        const sa = sunAngles(when, Wd.origin.lat, Wd.origin.lon);
+        sun = { az: sa.az, el: Math.max(2, sa.alt) };   // light never comes from under the ground
+        pal = skyPalette(sa.alt);
+        gain = 0.28 + 0.8 * smooth(-6, 14, sa.alt);
+        night = 1 - smooth(-8, -1, sa.alt);
+        s.skyNow = { when, alt: sa.alt, az: sa.az };
+      }
+      const sunA = (sun.az * Math.PI) / 180, sunE = (sun.el * Math.PI) / 180;
       const L = [Math.sin(sunA) * Math.cos(sunE), Math.cos(sunA) * Math.cos(sunE), Math.sin(sunE)];
-      const HAZE = sc.haze || [214, 222, 230];
-      const haze = (rgb, d) => { const k = 1 - Math.exp(-d / 2600); return rgb.map((c, i) => Math.round(c + (HAZE[i] - c) * k)); };
+      const HAZE = pal ? mixC(pal.band, pal.low, 0.3) : (sc.haze || [214, 222, 230]);
+      const haze = (rgb, d) => { const k = 1 - Math.exp(-d / 4200); return rgb.map((c, i) => Math.round(c + (HAZE[i] - c) * k)); };
       const NEAR = 0.6;
 
       // sky
       const sky = imgs.current[`sky:${sc.sky}`];
-      if (sky) {
+      if (pal) {
+        const rgb = (c) => `rgb(${c[0]},${c[1]},${c[2]})`;
+        const g = ctx.createLinearGradient(0, 0, 0, yH);
+        g.addColorStop(0, rgb(pal.zenith)); g.addColorStop(0.45, rgb(pal.high)); g.addColorStop(0.72, rgb(pal.mid)); g.addColorStop(0.9, rgb(pal.low)); g.addColorStop(1, rgb(pal.band));
+        ctx.fillStyle = g; ctx.fillRect(0, 0, W, yH + 1);
+        // where the sun is on screen
+        const sA = (s.skyNow.az * Math.PI) / 180, sE = (s.skyNow.alt * Math.PI) / 180, FAR = 60000;
+        const sp = T(off.e + Math.sin(sA) * Math.cos(sE) * FAR, off.n + Math.cos(sA) * Math.cos(sE) * FAR, Math.sin(sE) * FAR);
+        const sunOn = sp[2] - CAM.z > 100 ? P(sp[0], sp[1], sp[2]) : null;
+        // the painted clouds: the afternoon painting by day, the sunset painting turned so its sun sits on the real one
+        const alt = s.skyNow.alt;
+        const dayW = smooth(4, 16, alt), duskW = smooth(-7, 0, alt) * (1 - smooth(6, 14, alt));
+        const drawPainted = (im, a, base, sunU) => {
+          if (!im || a <= 0.01) return;
+          let ih = (yH + 4) / base, iw = ih * (im.width / im.height);
+          if (iw < W * 1.6) { iw = W * 1.6; ih = iw * (im.height / im.width); }
+          let ix = (W - iw) / 2 + Math.max(-1, Math.min(1, r0.yaw / (Math.PI / 2))) * (iw - W) / 2 * 0.95;
+          if (sunU != null && sunOn) ix = sunOn.x - iw * sunU;
+          ctx.globalAlpha = a; ctx.drawImage(im, ix, yH + 4 - ih * base, iw, ih); ctx.globalAlpha = 1;
+        };
+        drawPainted(imgs.current['sky:booth/mall/sky-afternoon.jpg'], dayW * 0.9, 1, null);
+        drawPainted(imgs.current['sky:booth/mall/sky-sunset.jpg'], duskW * 0.85, 0.86, 0.5);
+        // stars
+        if (night > 0.05) {
+          ctx.fillStyle = '#fff';
+          for (const st of STARS) { ctx.globalAlpha = night * st.m; ctx.fillRect(st.u * W, st.v * yH * 0.85, 1.4, 1.4); }
+          ctx.globalAlpha = 1;
+        }
+        // the sun itself, warming and swelling as it nears the horizon
+        if (sunOn && alt > -1.5) {
+          const low = 1 - smooth(0, 25, alt), R = 9 + low * 6;
+          const glow = ctx.createRadialGradient(sunOn.x, sunOn.y, 0, sunOn.x, sunOn.y, R * 9);
+          glow.addColorStop(0, `rgba(255,${Math.round(236 - low * 70)},${Math.round(190 - low * 120)},0.75)`); glow.addColorStop(1, 'rgba(255,200,120,0)');
+          ctx.fillStyle = glow; ctx.fillRect(sunOn.x - R * 9, sunOn.y - R * 9, R * 18, R * 18);
+          ctx.fillStyle = `rgb(255,${Math.round(250 - low * 60)},${Math.round(225 - low * 130)})`; ctx.beginPath(); ctx.arc(sunOn.x, sunOn.y, R, 0, Math.PI * 2); ctx.fill();
+        }
+      } else if (sky) {
         const base = sc.skyBase || 1;
         let ih = (yH + 4) / base, iw = ih * (sky.width / sky.height);
         if (iw < W * 1.6) { iw = W * 1.6; ih = iw * (sky.height / sky.width); }
@@ -635,7 +720,10 @@ export default function ShootingBooth({ active = true }) {
       }
       // the grass, fading into haze at the horizon
       const gg = ctx.createLinearGradient(0, yH, 0, H);
-      gg.addColorStop(0, sc.grass ? sc.grass[0] : '#a9b79a'); gg.addColorStop(0.08, sc.grass ? sc.grass[1] : '#6e9149'); gg.addColorStop(1, sc.oob);
+      if (pal) {
+        const gr = (c) => `rgb(${c.map((v) => Math.round(v * gain)).join(',')})`;
+        gg.addColorStop(0, `rgb(${HAZE.join(',')})`); gg.addColorStop(0.08, gr([110, 145, 73])); gg.addColorStop(1, gr([93, 138, 60]));
+      } else { gg.addColorStop(0, sc.grass ? sc.grass[0] : '#a9b79a'); gg.addColorStop(0.08, sc.grass ? sc.grass[1] : '#6e9149'); gg.addColorStop(1, sc.oob); }
       ctx.fillStyle = gg; ctx.fillRect(0, yH, W, H - yH);
 
       // ground pieces (clipped at the near plane)
@@ -682,7 +770,9 @@ export default function ShootingBooth({ active = true }) {
           ctx.beginPath(); it.cp.forEach((q, i) => { const pp = P(q[0], q[1], q[2]); i ? ctx.lineTo(pp.x, pp.y) : ctx.moveTo(pp.x, pp.y); }); ctx.closePath();
           if (f.band) { ctx.fillStyle = f.band; ctx.fill(); continue; }
           const lam = Math.max(0, f.nrm[0] * L[0] + f.nrm[1] * L[1] + f.nrm[2] * L[2]);
-          const k = (0.58 + 0.5 * lam) * gain;
+          let k = (0.58 + 0.5 * lam) * gain;
+          // after dark the white monuments are floodlit
+          if (night > 0 && f.rgb[0] + f.rgb[1] + f.rgb[2] > 630) k = k * (1 - night) + night * (0.82 + 0.12 * Math.abs(f.nrm[2] < 0.5 ? 1 : 0.3));
           const c = haze(f.rgb.map((v) => Math.min(255, v * k)), it.d);
           ctx.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`; ctx.fill();
           ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = 0.6; ctx.stroke();   // seal hairline gaps
@@ -865,6 +955,16 @@ export default function ShootingBooth({ active = true }) {
         ctx.fillStyle = lg; ctx.fillRect(0, yGround, W, H - yGround);
       }
       if (grain) { ctx.save(); ctx.globalAlpha = 0.09; ctx.fillStyle = grain; ctx.fillRect(0, yGround, W, H - yGround); ctx.restore(); }
+      if (sc.active && s.skyNow) {
+        // night falls on the grass and the court; the court lights keep a warm pool around the hoop
+        const nk = (1 - smooth(-8, 2, s.skyNow.alt)) * 0.55;
+        if (nk > 0.01) {
+          ctx.fillStyle = `rgba(6,10,24,${nk})`; ctx.fillRect(0, yGround, W, H - yGround);
+          const cl = P(s.rim.x, 0, s.rim.z), pool = ctx.createRadialGradient(cl.x, cl.y + H * 0.1, 10, cl.x, cl.y + H * 0.1, H * 0.6);
+          pool.addColorStop(0, `rgba(255,220,160,${nk * 0.45})`); pool.addColorStop(1, 'rgba(255,220,160,0)');
+          ctx.fillStyle = pool; ctx.fillRect(0, yGround, W, H - yGround);
+        }
+      }
       const vg = ctx.createLinearGradient(0, H * 0.75, 0, H);
       vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,0.3)');
       ctx.fillStyle = vg; ctx.fillRect(0, H * 0.75, W, H * 0.25);
@@ -1078,6 +1178,7 @@ export default function ShootingBooth({ active = true }) {
           s.phase === 'charge' ? '' : '';
         const scn = SCENES[sceneRef.current];
         const portLabel = scn.ports ? scn.ports[portIndex() % scn.ports.length].label : (scn.place || null);
+        if (scn.active && s.skyNow) setSkyInfo({ time: s.skyNow.when.toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' }), alt: Math.round(s.skyNow.alt) });
         setHud({ portLabel, isPort: !!scn.ports, prompt, dist: Math.round(d * M_TO_FT), angle: Math.round((s.rim.yaw * 180) / Math.PI), power: s.phase === 'charge' ? Math.min(1, s.hold / 1.05) : 0, phase: s.phase, dribbles: s.dribbles, aim: s.aim });
       }
       raf = requestAnimationFrame(frame);
@@ -1189,6 +1290,17 @@ export default function ShootingBooth({ active = true }) {
           </select>
         </label>
       </div>
+
+      {SCENES[scene].active && (
+        <div className="flex items-center gap-2 text-xs -mt-1">
+          <span className="text-[9px] text-slate-500 font-bold tracking-widest">SKY</span>
+          <div className="flex bg-slate-900 border border-slate-800 rounded-lg p-0.5 font-bold">
+            <button onClick={() => setSkyMode('live')} className={`px-3 py-1 rounded-md ${skyMode === 'live' ? 'bg-sky-500 text-white' : 'text-slate-400'}`}>☀ Live</button>
+            <button onClick={() => setSkyMode('lapse')} className={`px-3 py-1 rounded-md ${skyMode === 'lapse' ? 'bg-sky-500 text-white' : 'text-slate-400'}`}>⏩ Time-lapse</button>
+          </div>
+          {skyInfo && <span className="text-slate-400 font-mono">Washington {skyInfo.time} · sun {skyInfo.alt > 0 ? `${skyInfo.alt}° up` : 'down'}</span>}
+        </div>
+      )}
 
       <div ref={wrapRef} className="relative rounded-2xl overflow-hidden border border-slate-800 shadow-2xl select-none touch-none bg-slate-950">
         <canvas
