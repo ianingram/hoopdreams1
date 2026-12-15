@@ -1,10 +1,10 @@
 // TEST / DEV ONLY — five fictional New York players for development.
-// Photos live in public/players/<slug>/ : avatar.png, court-1.png, court-2.png
+// Photos live in public/players/<slug>/ : avatar.png, court-1.jpg, court-2.jpg
 // Any missing photo falls back to the SVG avatar below.
 
 const photos = (slug) => ({
-  photo: `players/${slug}/avatar.png`,
-  courtPhotos: [`players/${slug}/court-1.png`, `players/${slug}/court-2.png`],
+  photo: `players/${slug}/avatar.jpg`,
+  courtPhotos: [`players/${slug}/court-1.jpg`, `players/${slug}/court-2.jpg`],
 });
 
 export const TEST_PLAYERS = [
