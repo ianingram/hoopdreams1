@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { Target, Volume2, VolumeX, RotateCcw } from 'lucide-react';
 import { MALL, MALL_EAST_SPOT } from './data/mall.js';
-import { TSQ, TSQ_NORTH, TSQ_SOUTH } from './data/tsq.js';
+import { TSQ, TSQ_NORTH, TSQ_SOUTH, TSQ_AZ } from './data/tsq.js';
 import { TEST_PLAYERS } from './data/testPlayers.js';
 
 // ---------------------------------------------------------------------------
@@ -58,9 +58,9 @@ const SCENES = {
               court: '#2c5f86', paint: '#a8322a', line: 'rgba(255,255,255,0.92)', oob: '#5d8a3c', light: ['rgba(255,230,180,0.14)', 0.2] },
   mallEast: { label: 'National Mall · Capitol', world: MALL, heli: true, facing: 'east', active: true, spot: MALL_EAST_SPOT, sun: { az: 250, el: 34 }, place: 'The National Mall · facing the Capitol', sky: 'booth/mall/sky-afternoon.jpg',
               court: '#2c5f86', paint: '#a8322a', line: 'rgba(255,255,255,0.92)', oob: '#5d8a3c', light: ['rgba(255,230,180,0.14)', 0.8] },
-  tsqNorth: { label: 'Times Square · Red Steps', world: TSQ, heading: 29, spot: TSQ_NORTH, active: true, place: 'Times Square · facing Duffy Square and the Red Steps', sky: 'booth/mall/sky-afternoon.jpg',
+  tsqNorth: { label: 'Times Square · Red Steps', world: TSQ, heading: TSQ_AZ, spot: TSQ_NORTH, active: true, place: 'Times Square · facing Duffy Square and the Red Steps', sky: 'booth/mall/sky-afternoon.jpg',
               court: '#1d2b4a', paint: '#d2491f', line: 'rgba(255,255,255,0.92)', oob: '#77746f', light: ['rgba(255,190,140,0.12)', 0.5] },
-  tsqSouth: { label: 'Times Square · One Times Sq', world: TSQ, heading: 209, spot: TSQ_SOUTH, active: true, place: 'Times Square · facing One Times Square', sky: 'booth/mall/sky-afternoon.jpg',
+  tsqSouth: { label: 'Times Square · One Times Sq', world: TSQ, heading: TSQ_AZ + 180, spot: TSQ_SOUTH, active: true, place: 'Times Square · facing One Times Square', sky: 'booth/mall/sky-afternoon.jpg',
               court: '#1d2b4a', paint: '#d2491f', line: 'rgba(255,255,255,0.92)', oob: '#77746f', light: ['rgba(255,190,140,0.12)', 0.5] },
   plain:    { label: 'Plain',    src: null, court: '#1d4a5c', paint: '#9a3412', line: 'rgba(241,245,249,0.8)', oob: '#2b3644', light: null },
 };
@@ -317,7 +317,18 @@ function buildWorld(W) {
     // how close a face is to the square's spine (for the screens' glow at night)
     const A = W.spine ? W.spine[0] : null, B = W.spine ? W.spine[1] : null;
     const near = (x, y) => { if (!A) return 999; const ax = B[0] - A[0], ay = B[1] - A[1], t = Math.max(0, Math.min(1, ((x - A[0]) * ax + (y - A[1]) * ay) / (ax * ax + ay * ay))); return Math.hypot(x - A[0] - ax * t, y - A[1] - ay * t); };
+    // the city model's walls (New York City's 3-D building model): each wall a vertical quad, outside on its right
+    if (W.walls) {
+      const meta = W.prisms;
+      for (const [ae, an, be, bn, y0, y1, bi] of W.walls) {
+        const b = meta[bi], skin = W.skinFor ? W.skinFor(b) : null, F = skin && W.facades[skin];
+        const rgb = F ? F.avg.map((v) => Math.round(v * (0.9 + 0.2 * ((b.v * 7.3) % 1)))) : hexRgb((PAL[b.k] || PAL.stone)[0]);
+        const L = Math.hypot(be - ae, bn - an) || 1, dx = (be - ae) / L, dy = (bn - an) / L;
+        faces.push({ pts: [[ae, an, y0], [be, bn, y0], [be, bn, y1], [ae, an, y1]], nrm: [dy, -dx, 0], rgb, glass: b.k === 'glass', glow: Math.exp(-near((ae + be) / 2, (an + bn) / 2) / 45), skin: F ? skin : null, s0: ae * dx + an * dy + ((b.v * 13.7) % 1) * 40, len: L });
+      }
+    }
     for (const b of W.prisms) {
+      if (!b.p) continue;   // a building drawn from its walls above
       const pal = PAL[b.k] || PAL.stone, col = pal[Math.floor(b.v * pal.length) % pal.length];
       // a facade skin where the world has them: its average colour stands in at a distance
       const skin = W.skinFor ? W.skinFor(b) : null, F = skin && W.facades[skin];
@@ -327,10 +338,10 @@ function buildWorld(W) {
       for (let i = 0; i < p.length; i++) {
         const a = p[i], c = p[(i + 1) % p.length], L = Math.hypot(c[0] - a[0], c[1] - a[1]) || 1;
         const mx = (a[0] + c[0]) / 2, my = (a[1] + c[1]) / 2;
-        faces.push({ pts: [[a[0], a[1], y0], [c[0], c[1], y0], [c[0], c[1], y1], [a[0], a[1], y1]], nrm: [(c[1] - a[1]) / L, -(c[0] - a[0]) / L, 0], rgb, glass: b.k === 'glass', glow: Math.exp(-near(mx, my) / 45), skin: F ? skin : null, s0: run, len: L });
+        faces.push({ pts: [[a[0], a[1], y0], [c[0], c[1], y0], [c[0], c[1], y1], [a[0], a[1], y1]], nrm: [(c[1] - a[1]) / L, -(c[0] - a[0]) / L, 0], rgb, glass: b.k === 'glass', glow: b.k === 'red' ? undefined : Math.exp(-near(mx, my) / 45), skin: F ? skin : null, s0: run, len: L, red: b.k === 'red' });
         run += L;
       }
-      faces.push({ pts: p.map((q) => [q[0], q[1], y1]), nrm: [0, 0, 1], rgb: rgb.map((v) => Math.round(v * 0.8)), roof: true });
+      faces.push({ pts: p.map((q) => [q[0], q[1], y1]), nrm: [0, 0, 1], rgb: rgb.map((v) => Math.round(v * 0.8)), roof: true, red: b.k === 'red' });
     }
     if (W.antenna && W.antenna.at) add({ k: 'cyl', e: W.antenna.at[0], n: W.antenna.at[1], r: 1.6, y0: W.antenna.h0, h: W.antenna.h1 - W.antenna.h0, col: '#9aa2aa' });
   }
@@ -380,7 +391,7 @@ const buildTraffic = (Wd) => {
     for (const lf of lanes) {
       const dir = lf > 0 ? 1 : -1, v = 4 + rnd() * 7;
       for (let k = 0, nC = Math.floor((len / 24) * (0.35 + rnd() * 0.45)); k < nC; k++) {
-        const bus = rnd() < 0.05, taxi = !bus && rnd() < 0.45, suv = !bus && !taxi && rnd() < 0.4;
+        const bus = false, taxi = !bus && rnd() < 0.45, suv = !bus && !taxi && rnd() < 0.4;
         cars.push({ pts: rd.p, cum, len, dir, lane: Math.abs(lf) * rd.w, v, s0: rnd() * len * 7, L: bus ? 12 : suv ? 5 : 4.7, bus, taxi, suv, rgb: bus ? [222, 226, 232] : taxi ? [246, 188, 12] : PAINT[Math.floor(rnd() * PAINT.length)] });
       }
     }
@@ -400,9 +411,10 @@ const shadowHulls = (Wd, az, el) => {
   };
   const out = [];
   for (const b of Wd.prisms) {
-    const c = b.p[0]; if (Math.hypot(c[0], c[1]) > 650) continue;
+    const fp = b.p || b.fp; if (!fp) continue;
+    const c = fp[0]; if (Math.hypot(c[0], c[1]) > 650) continue;
     const L = Math.min(800, b.h * k);
-    out.push(hull(b.p.concat(b.p.map((q) => [q[0] + dx * L, q[1] + dy * L]))));
+    out.push(hull(fp.concat(fp.map((q) => [q[0] + dx * L, q[1] + dy * L]))));
   }
   return out;
 };
@@ -908,7 +920,7 @@ export default function ShootingBooth({ active = true }) {
       const bandD = [25, 60, 140, 400], band = bandD.findIndex((d) => it.d < d) < 0 ? 3 : bandD.findIndex((d) => it.d < d);
       const hk = 1 - Math.exp(-bandD[band] * 0.6 / 4200);
       const img = tintedElm(mc.sc, p.i, band, mc.HAZE, hk, mc.gain, 'crowd'); if (!img) return;
-      const base = P(it.b[0], 0, it.b[2]);
+      const base = P(it.b[0], it.b[1], it.b[2]);
       let hop = 0;
       if (p.fan && it.fx >= 0 && spr.cheer) hop = Math.max(0, Math.sin(it.fx * 9 + p.sway)) * 0.25 * (1 - it.fx / 2.6);
       const dh = base.s * spr.m * 1.02, dw = dh * spr.aspect;
@@ -1321,7 +1333,7 @@ export default function ShootingBooth({ active = true }) {
       if (Wd.crowd && Wd.crowdSprites && !(window.__hdOff || {}).crowd) {
         const fx = s.fx && s.fx.t < 2.6 ? s.fx.t : -1;
         for (const p of Wd.crowd) {
-          const b = T(p.e, p.n, 0), z = b[2] - CAM.z; if (z < 1.2 || z > 300) continue;
+          const b = T(p.e, p.n, p.u || 0), z = b[2] - CAM.z; if (z < 1.2 || z > 300) continue;
           const sx = W / 2 + (H * 0.82 * b[0]) / z; if (sx < -90 || sx > W + 90) continue;
           const it = { d: Math.hypot(b[0], z), man: p, b, fx };
           (p.fan ? s.nearMen : items).push(it);
@@ -1469,6 +1481,7 @@ export default function ShootingBooth({ active = true }) {
           const kDay = k;
           if (night > 0 && !f.roof && f.glow !== undefined) k = Math.max(k, night * (0.24 + 0.55 * f.glow));
           if (Wd.screens && !f.skin && night > 0) k = Math.max(k, 0.5 * night);   // the street is lit by the signs
+          if (f.red) k = Math.max(k, 0.82 + 0.3 * night);                        // the Red Steps glow from inside
           let spec = 0;
           if (f.gloss) {
             // a gloss highlight on the paint: the sun reflected toward the eye
