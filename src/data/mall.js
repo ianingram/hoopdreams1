@@ -104,6 +104,8 @@ export const MALL = {
   elms: ELMS,
   // the two gravel walks on the line of the old inner Mall drives, just inside the inner elm rows
   walks: [{ n: at(38.88952, LON0).n + ft(150) - 6, w: 8 }, { n: at(38.88952, LON0).n - (ft(150) - 6), w: 8 }],
+  // painted American elms (Gemini, keyed from magenta), used as sprites at each tree's true place and height
+  elmSprites: [0, 1, 2, 3].map((i) => `booth/mall/elm-${i}.webp`),
   sun: { az: 235, el: 38 },   // a summer afternoon, the sun in the south-west
   sources: [
     ['Washington Monument — NPS FAQ (555 ft 5 1/8 in, 55 ft at the base)', 'https://home.nps.gov/wamo/faqs.htm'],

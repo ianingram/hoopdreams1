@@ -292,6 +292,7 @@ export default function ShootingBooth({ active = true }) {
     };
     if (sc.src) load(scene, sc.src);
     if (sc.sky) load(`sky:${sc.sky}`, sc.sky);
+    if (sc.world && sc.world.elmSprites) sc.world.elmSprites.forEach((f, i) => load(`elm:${i}`, f));
     if (sc.ports) sc.ports.forEach((pt) => load(`port:${pt.key}`, `booth/cruise/${pt.key}.jpg`));
   }, [scene]);
   useEffect(() => {
@@ -590,6 +591,19 @@ export default function ShootingBooth({ active = true }) {
 
     // ---- a real place in 3D, drawn in the booth's own perspective (painter's algorithm, sun-lit, hazed) ----
     const worldCache = new Map();
+    // painted elms, tinted per scene and per distance band (haze and evening light), cached
+    const tintCache = new Map();
+    const tintedElm = (sc, i, band, hazeRGB, hk, gain) => {
+      const key = `${sc.label}|${i}|${band}`;
+      if (tintCache.has(key)) return tintCache.get(key);
+      const src = imgs.current[`elm:${i}`]; if (!src) return null;
+      const c = document.createElement('canvas'); c.width = src.width; c.height = src.height;
+      const x = c.getContext('2d'); x.drawImage(src, 0, 0);
+      x.globalCompositeOperation = 'source-atop';
+      if (gain < 1) { x.fillStyle = `rgba(40,22,14,${(1 - gain) * 1.1})`; x.fillRect(0, 0, c.width, c.height); }
+      x.fillStyle = `rgba(${hazeRGB.join(',')},${hk})`; x.fillRect(0, 0, c.width, c.height);
+      tintCache.set(key, c); return c;
+    };
     const drawWorld = (sc, yH) => {
       const s = S.current, Wd = sc.world;
       if (!worldCache.has(Wd)) worldCache.set(Wd, buildWorld(Wd));
@@ -673,8 +687,22 @@ export default function ShootingBooth({ active = true }) {
           ctx.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`; ctx.fill();
           ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = 0.6; ctx.stroke();   // seal hairline gaps
         } else {
-          // an American elm: a vase of limbs from a short trunk, opening into a broad, arching crown
           const t = it.tree, b = it.b, sd = t.seed;
+          const nSpr = (Wd.elmSprites || []).length;
+          if (nSpr) {
+            const bandD = [120, 300, 700, 1500, 3200], band = bandD.findIndex((d) => it.d < d) < 0 ? 4 : bandD.findIndex((d) => it.d < d);
+            const hk = 1 - Math.exp(-bandD[band] * 0.6 / 2600);
+            const spr = tintedElm(sc, Math.floor(sd * nSpr) % nSpr, band, HAZE, hk, gain);
+            if (spr) {
+              const base = P(b[0], 0, b[2]), dh = base.s * t.h * 1.12, dw = dh * (spr.width / spr.height);
+              ctx.fillStyle = `rgba(20,30,10,${0.22 * gain})`; ctx.beginPath(); ctx.ellipse(base.x, base.y, dw * 0.38, Math.max(1, dw * 0.06), 0, 0, Math.PI * 2); ctx.fill();   // its pool of shade
+              ctx.save(); ctx.translate(base.x, base.y);
+              if (sd > 0.5) ctx.scale(-1, 1);
+              ctx.drawImage(spr, -dw / 2, -dh, dw, dh); ctx.restore();
+              continue;
+            }
+          }
+          // an American elm: a vase of limbs from a short trunk, opening into a broad, arching crown
           const base = P(b[0], 0, b[2]), k = base.s;
           const fork = P(b[0], t.h * 0.32, b[2]);
           const dark = haze([46 + sd * 10, 70 + sd * 14, 36], it.d), mid = haze([78, 108, 52], it.d), lite = haze([128, 156, 84], it.d), bark = haze([66, 58, 50], it.d);
