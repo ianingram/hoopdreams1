@@ -5,8 +5,9 @@ import {
   Shield, Star, Flame, Users, ChevronDown, Edit3, Check,
   Crown, Medal, TrendingUp, ThumbsUp, ThumbsDown, X, Info,
   Play, Pause, Clock, FileText, History, MessageSquare, 
-  Send, Share2, Crosshair
+  Send, Share2, Crosshair, Target
 } from 'lucide-react';
+import ShootingBooth from './ShootingBooth.jsx';
 import { TEST_PLAYERS, findTestPlayer } from './data/testPlayers.js';
 
 // --- CUSTOM ICONS & DYNAMIC AVATAR ---
@@ -225,6 +226,7 @@ const Navigation = ({ currentView, setView }) => {
   const navItems = [
     { id: 'home', icon: MapPin, label: 'Courts' },
     { id: 'matches', icon: Activity, label: 'Matches' },
+    { id: 'booth', icon: Target, label: 'Shoot' },
     { id: 'observer', icon: Camera, label: 'Record' },
     { id: 'rankings', icon: Trophy, label: 'Rankings' },
     { id: 'profile', icon: User, label: 'Profile' },
@@ -237,7 +239,7 @@ const Navigation = ({ currentView, setView }) => {
           const Icon = item.icon;
           const isActive = currentView === item.id || (currentView === 'avatar-creator' && item.id === 'profile');
           return (
-            <button key={item.id} onClick={() => setView(item.id)} className={`flex flex-col items-center p-2 rounded-xl transition-all ${isActive ? 'text-orange-500 scale-110' : 'text-slate-500 hover:text-slate-300'}`}>
+            <button key={item.id} onClick={() => setView(item.id)} className={`flex flex-col items-center px-1.5 py-2 rounded-xl transition-all ${isActive ? 'text-orange-500 scale-110' : 'text-slate-500 hover:text-slate-300'}`}>
               <Icon size={24} strokeWidth={isActive ? 2.5 : 2} />
               <span className="text-[10px] mt-1 font-semibold">{item.label}</span>
             </button>
@@ -1187,6 +1189,7 @@ export default function App() {
   const tabs = {
     home: <HomeView showToast={showToast} matches={matches} onJoin={handleJoin} onSpectate={handleSpectate} />,
     matches: <MatchesView user={user} showToast={showToast} onOpenRating={setRatingModalOpponent} matchRated={matchRated} onCreateMatch={handleCreateMatch} />,
+    booth: <ShootingBooth active={currentView === 'booth'} />,
     observer: <ObserverView showToast={showToast} />,
     rankings: <LeaderboardView />,
     profile: <ProfileView user={user} showToast={showToast} onEditAvatar={() => setCurrentView('avatar-creator')} />,

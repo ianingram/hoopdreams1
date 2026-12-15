@@ -1,0 +1,579 @@
+import React, { useEffect, useRef, useState, useCallback } from 'react';
+import { Target, Volume2, VolumeX, RotateCcw } from 'lucide-react';
+
+// ---------------------------------------------------------------------------
+// SHOOTING BOOTH
+// World units are metres. x = left/right, y = up, z = away from the shooter.
+// The shooter releases from z ≈ 0.3. The rim drifts, turns, comes in and backs off.
+// Rhythm: two dribbles (two taps), then hold to rise, drag to aim, release to shoot.
+// ---------------------------------------------------------------------------
+
+const G = 9.81;
+const RIM_Y = 3.05;
+const RIM_R = 0.2286;
+const BALL_R = 0.12;
+const RIM_TO_BOARD = 0.38;
+const BOARD_HALF_W = 0.915;
+const BOARD_HALF_H = 0.535;
+const BOARD_UP = 0.385;
+const RELEASE = { x: 0.22, y: 2.3, z: 0.3 };
+const DRIBBLE = { x: 0.38, z: 0.7 };
+const LAUNCH = (52 * Math.PI) / 180;
+const CAM = { y: 1.75, z: -1.2 };
+const now = () => performance.now() / 1000;
+const M_TO_FT = 3.28084;
+
+const speedFor = (d, h = RIM_Y - RELEASE.y) =>
+  Math.sqrt((G * d * d) / (2 * Math.cos(LAUNCH) ** 2 * (d * Math.tan(LAUNCH) - h)));
+const V_MIN = speedFor(2.5);
+const V_MAX = speedFor(10);
+
+const MODES = {
+  still: { label: 'Still', note: 'Rim stays put' },
+  drift: { label: 'Drift', note: 'Rim moves between shots' },
+  live: { label: 'Live', note: 'Rim never stops moving' },
+};
+
+const rand = (a, b) => a + Math.random() * (b - a);
+const gauss = () => {
+  let u = 0, v = 0;
+  while (!u) u = Math.random();
+  while (!v) v = Math.random();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+};
+
+// --- tiny sound kit (WebAudio, no files) ---
+const makeAudio = () => {
+  let ctx = null;
+  const get = () => {
+    if (!ctx) {
+      try { ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return null; }
+    }
+    if (ctx.state === 'suspended') ctx.resume();
+    return ctx;
+  };
+  const tone = (freq, dur, type = 'sine', vol = 0.3, slide = 0) => {
+    const c = get(); if (!c) return;
+    const o = c.createOscillator(), g = c.createGain();
+    o.type = type; o.frequency.setValueAtTime(freq, c.currentTime);
+    if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(20, freq + slide), c.currentTime + dur);
+    g.gain.setValueAtTime(vol, c.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, c.currentTime + dur);
+    o.connect(g).connect(c.destination); o.start(); o.stop(c.currentTime + dur);
+  };
+  const noise = (dur, vol = 0.25, freq = 3000) => {
+    const c = get(); if (!c) return;
+    const buf = c.createBuffer(1, c.sampleRate * dur, c.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length);
+    const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
+    f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = 0.7;
+    g.gain.value = vol; s.buffer = buf; s.connect(f).connect(g).connect(c.destination); s.start();
+  };
+  return {
+    bounce: () => tone(110, 0.12, 'sine', 0.5, -60),
+    rim: () => { tone(620, 0.18, 'square', 0.08); tone(930, 0.12, 'triangle', 0.06); },
+    board: () => tone(180, 0.1, 'square', 0.12, -80),
+    swish: () => noise(0.35, 0.35, 2500),
+    unlock: () => get(),
+  };
+};
+
+export default function ShootingBooth({ active = true }) {
+  const wrapRef = useRef(null);
+  const canvasRef = useRef(null);
+  const audioRef = useRef(null);
+  const soundOn = useRef(true);
+  const S = useRef(null); // the whole game state lives here (no re-render per frame)
+
+  const [mode, setMode] = useState('live');
+  const [muted, setMuted] = useState(false);
+  const [hud, setHud] = useState({ prompt: 'Tap to dribble', dist: 0, angle: 0, power: 0, phase: 'ready', dribbles: 0 });
+  const [stats, setStats] = useState({ makes: 0, att: 0, streak: 0, best: 0, last: [] });
+  const [flash, setFlash] = useState(null);
+
+  if (!audioRef.current) audioRef.current = makeAudio();
+  const sfx = (k) => { if (soundOn.current) audioRef.current[k](); };
+
+  // ---------- init state ----------
+  if (!S.current) {
+    S.current = {
+      t: 0,
+      mode: 'live',
+      rim: { x: 0, z: 5.2, yaw: 0 },
+      from: null, to: null, glide: 1,
+      phase: 'ready',          // ready → dribble → set → charge → flight → result
+      dribbles: 0, dribT: 0, tapTimes: [],
+      hold: 0, aim: 0, dragX0: 0,
+      ball: { x: DRIBBLE.x, y: 1.0, z: DRIBBLE.z, vx: 0, vy: 0, vz: 0 },
+      trail: [], touched: false, banked: false, made: false, crossed: null, floorHits: 0, flightT: 0,
+      resultT: 0, rhythm: true,
+    };
+  }
+
+  useEffect(() => { window.__hdBooth = S.current; }, []);
+  useEffect(() => { S.current.mode = mode; if (mode === 'still') { S.current.from = null; } }, [mode]);
+  useEffect(() => { soundOn.current = !muted; }, [muted]);
+
+  // ---------- rim motion ----------
+  const liveRim = (t) => ({
+    z: 5.6 + 2.2 * Math.sin(t * 0.33),
+    x: (1.0 + 0.25 * Math.sin(t * 0.21)) * Math.sin(t * 0.52 + 1),
+    yaw: 0.65 * Math.sin(t * 0.27 + 0.5),
+  });
+
+  const pickNextSpot = () => {
+    const s = S.current;
+    const z = rand(3.4, 8.0);
+    const maxX = 0.35 + (z - 3.4) * 0.3;
+    s.from = { ...s.rim };
+    s.to = { z, x: rand(-maxX, maxX), yaw: rand(-0.75, 0.75) };
+    s.glide = 0;
+  };
+
+  const updateRim = (dt) => {
+    const s = S.current;
+    if (s.mode === 'live') {
+      const r = liveRim(s.t);
+      s.rim.x += (r.x - s.rim.x) * Math.min(1, dt * 3);
+      s.rim.z += (r.z - s.rim.z) * Math.min(1, dt * 3);
+      s.rim.yaw += (r.yaw - s.rim.yaw) * Math.min(1, dt * 3);
+    } else if (s.from && s.glide < 1) {
+      s.glide = Math.min(1, s.glide + dt / 1.4);
+      const e = s.glide < 0.5 ? 2 * s.glide * s.glide : 1 - Math.pow(-2 * s.glide + 2, 2) / 2;
+      ['x', 'z', 'yaw'].forEach(k => { s.rim[k] = s.from[k] + (s.to[k] - s.from[k]) * e; });
+    }
+  };
+
+  // ---------- geometry helpers ----------
+  const boardFrame = (rim) => {
+    const n = { x: Math.sin(rim.yaw), z: Math.cos(rim.yaw) };     // rim → board direction
+    const B = { x: rim.x + n.x * RIM_TO_BOARD, y: RIM_Y + BOARD_UP, z: rim.z + n.z * RIM_TO_BOARD };
+    const N = { x: -n.x, y: 0, z: -n.z };                           // board face normal (toward court)
+    const U = { x: Math.cos(rim.yaw), y: 0, z: -Math.sin(rim.yaw) }; // along the board
+    return { n, B, N, U };
+  };
+
+  // ---------- physics ----------
+  const shoot = () => {
+    const s = S.current;
+    const power = Math.min(1, (now() - s.pressT) / 1.05);
+    const rhythmJit = s.rhythm ? 1 : 2.6;
+    const aimDeg = s.aim + gauss() * 0.55 * rhythmJit;
+    const v = V_MIN + (V_MAX - V_MIN) * Math.min(1, Math.max(0, power + gauss() * 0.008 * rhythmJit));
+    const yaw = (aimDeg * Math.PI) / 180;
+    const vh = v * Math.cos(LAUNCH);
+    Object.assign(s.ball, { x: RELEASE.x, y: RELEASE.y, z: RELEASE.z, vx: vh * Math.sin(yaw), vy: v * Math.sin(LAUNCH), vz: vh * Math.cos(yaw) });
+    Object.assign(s, { phase: 'flight', trail: [], touched: false, banked: false, made: false, crossed: null, floorHits: 0, flightT: 0, shotRim: { ...s.rim } });
+  };
+
+  const stepBall = (dt) => {
+    const s = S.current, b = s.ball, rim = s.rim;
+    const prevY = b.y;
+    b.vy -= G * dt;
+    b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
+
+    // rim (a horizontal ring): push the ball off the nearest point of the ring
+    const dx = b.x - rim.x, dz = b.z - rim.z;
+    const dh = Math.hypot(dx, dz) || 1e-6;
+    const q = { x: rim.x + (RIM_R * dx) / dh, y: RIM_Y, z: rim.z + (RIM_R * dz) / dh };
+    const px = b.x - q.x, py = b.y - q.y, pz = b.z - q.z;
+    const dist = Math.hypot(px, py, pz);
+    if (dist < BALL_R) {
+      const nx = px / dist, ny = py / dist, nz = pz / dist;
+      const vn = b.vx * nx + b.vy * ny + b.vz * nz;
+      if (vn < 0) {
+        const e = 0.55;
+        b.vx -= (1 + e) * vn * nx; b.vy -= (1 + e) * vn * ny; b.vz -= (1 + e) * vn * nz;
+        b.vx *= 0.92; b.vz *= 0.92;
+        if (!s.touched || s.lastRimSfx < s.flightT - 0.08) sfx('rim');
+        s.touched = true; s.lastRimSfx = s.flightT;
+      }
+      b.x += nx * (BALL_R - dist); b.y += ny * (BALL_R - dist); b.z += nz * (BALL_R - dist);
+    }
+
+    // backboard
+    const { B, N, U } = boardFrame(rim);
+    const rx = b.x - B.x, ry = b.y - B.y, rz = b.z - B.z;
+    const sd = rx * N.x + rz * N.z;
+    const along = rx * U.x + rz * U.z;
+    if (Math.abs(sd) < BALL_R && Math.abs(along) < BOARD_HALF_W && Math.abs(ry) < BOARD_HALF_H) {
+      const vn = b.vx * N.x + b.vz * N.z;
+      if (vn < 0) {
+        b.vx -= 1.62 * vn * N.x; b.vz -= 1.62 * vn * N.z;
+        b.x += N.x * (BALL_R - sd); b.z += N.z * (BALL_R - sd);
+        if (!s.made && b.y > RIM_Y) s.banked = true;
+        s.touched = true; sfx('board');
+      }
+    }
+
+    // through the hoop: crossing rim height going down, centre inside the ring
+    if (prevY >= RIM_Y && b.y < RIM_Y && b.vy < 0) {
+      const h = Math.hypot(b.x - rim.x, b.z - rim.z);
+      if (!s.crossed) s.crossed = { x: b.x - rim.x, z: b.z - rim.z };
+      if (h < RIM_R && !s.made) {
+        s.made = true;
+        b.vx *= 0.25; b.vz *= 0.25; b.vy *= 0.5;
+        sfx(s.touched ? 'rim' : 'swish');
+        if (!s.touched) setTimeout(() => sfx('swish'), 0);
+      }
+    }
+
+    // floor
+    if (b.y < BALL_R) {
+      b.y = BALL_R; b.vy = -b.vy * 0.62; b.vx *= 0.8; b.vz *= 0.8;
+      s.floorHits++; if (Math.abs(b.vy) > 1) sfx('bounce');
+    }
+    s.flightT += dt;
+  };
+
+  const coach = () => {
+    const s = S.current, r = s.shotRim || s.rim;
+    if (s.made) {
+      if (s.banked) return { big: 'BANK!', small: 'Off the glass', good: true };
+      if (!s.touched) return { big: 'SWISH', small: 'Nothing but net', good: true };
+      return { big: 'BUCKET', small: 'Friendly roll', good: true };
+    }
+    if (!s.crossed) {
+      // never came down through rim height: either way short (under) or blocked
+      const b = s.ball;
+      return { big: b.z < r.z ? 'SHORT' : 'LONG', small: b.z < r.z ? 'Add legs: hold a little longer' : 'Ease off the hold', good: false };
+    }
+    // split the miss into long/short and left/right relative to the shot line
+    const dir = { x: r.x - RELEASE.x, z: r.z - RELEASE.z };
+    const L = Math.hypot(dir.x, dir.z); dir.x /= L; dir.z /= L;
+    const longBy = s.crossed.x * dir.x + s.crossed.z * dir.z;
+    const rightBy = s.crossed.x * dir.z - s.crossed.z * dir.x;
+    const inch = (m) => Math.round(Math.abs(m) * 39.37);
+    const parts = [];
+    if (Math.abs(longBy) > 0.08) parts.push(`${longBy > 0 ? 'Long' : 'Short'} ${inch(longBy)}″`);
+    if (Math.abs(rightBy) > 0.08) parts.push(`${rightBy > 0 ? 'Right' : 'Left'} ${inch(rightBy)}″`);
+    const big = s.touched ? 'IN AND OUT' : (parts[0] || 'CLOSE').split(' ')[0].toUpperCase();
+    return { big, small: parts.join(' · ') || 'Rimmed out', good: false };
+  };
+
+  const finishShot = () => {
+    const s = S.current;
+    const r = s.shotRim || s.rim;
+    const ft = Math.round(Math.hypot(r.x - RELEASE.x, r.z - RELEASE.z) * M_TO_FT);
+    const c = coach();
+    s.lastCoach = { ...c, ft, ball: { ...s.ball }, rim: { ...r } };
+    setFlash({ ...c, ft, id: Date.now() });
+    setStats(prev => {
+      const makes = prev.makes + (s.made ? 1 : 0);
+      const streak = s.made ? prev.streak + 1 : 0;
+      return { makes, att: prev.att + 1, streak, best: Math.max(prev.best, streak), last: [...prev.last.slice(-11), { made: s.made, ft }] };
+    });
+    s.phase = 'result'; s.resultT = 0;
+  };
+
+  const resetBall = () => {
+    const s = S.current;
+    Object.assign(s.ball, { x: DRIBBLE.x, y: 1.0, z: DRIBBLE.z, vx: 0, vy: 0, vz: 0 });
+    Object.assign(s, { phase: 'ready', dribbles: 0, tapTimes: [], hold: 0, aim: 0, trail: [] });
+    if (s.mode === 'drift') pickNextSpot();
+  };
+
+  // ---------- input ----------
+  const onDown = useCallback((e) => {
+    const s = S.current;
+    audioRef.current.unlock();
+    if (s.phase === 'ready' || s.phase === 'dribble') {
+      if (s.phase === 'dribble' && s.dribT < 0.22) return; // let the bounce land
+      s.tapTimes.push(now());
+      s.dribbles += 1; s.phase = 'dribble'; s.dribT = 0;
+      return;
+    }
+    if (s.phase === 'set') {
+      const gap = now() - s.tapTimes[1];
+      const t12 = s.tapTimes[1] - s.tapTimes[0];
+      s.rhythm = t12 > 0.28 && t12 < 0.9 && gap < 1.2;
+      s.phase = 'charge'; s.hold = 0; s.pressT = now(); s.dragX0 = e.clientX; s.aim = 0;
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    }
+  }, []);
+
+  const onMove = useCallback((e) => {
+    const s = S.current;
+    if (s.phase !== 'charge') return;
+    const w = canvasRef.current?.clientWidth || 400;
+    s.aim = Math.max(-14, Math.min(14, ((e.clientX - s.dragX0) / w) * 36));
+  }, []);
+
+  const onUp = useCallback(() => {
+    const s = S.current;
+    if (s.phase === 'charge') shoot();
+  }, []);
+
+  // ---------- render loop ----------
+  useEffect(() => {
+    if (!active) return;
+    const cv = canvasRef.current, wrap = wrapRef.current;
+    const ctx = cv.getContext('2d');
+    let raf, last = performance.now(), hudT = 0, W = 0, H = 0, dpr = 1;
+
+    const resize = () => {
+      dpr = Math.min(2, window.devicePixelRatio || 1);
+      W = wrap.clientWidth; H = Math.round(Math.min(W * 1.35, window.innerHeight * 0.62));
+      cv.width = W * dpr; cv.height = H * dpr; cv.style.height = H + 'px';
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+    resize();
+    const ro = new ResizeObserver(resize); ro.observe(wrap);
+
+    const P = (x, y, z) => {
+      const f = H * 0.9, zc = Math.max(0.05, z - CAM.z);
+      return { x: W / 2 + (f * x) / zc, y: H * 0.45 - (f * (y - CAM.y)) / zc, s: f / zc };
+    };
+
+    // static skyline (seeded once)
+    const sky = Array.from({ length: 26 }, (_, i) => ({ w: rand(0.03, 0.08), h: rand(0.05, 0.2), lit: Math.random() }));
+
+    const drawScene = () => {
+      const s = S.current, rim = s.rim;
+      // sky
+      const g = ctx.createLinearGradient(0, 0, 0, H * 0.55);
+      g.addColorStop(0, '#0b1020'); g.addColorStop(0.6, '#2a1b3d'); g.addColorStop(1, '#7c2d12');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+      // skyline
+      let x = -10;
+      const base = P(0, 0, 40).y;
+      sky.forEach((b) => {
+        const bw = b.w * W, bh = b.h * H;
+        ctx.fillStyle = '#0f172a'; ctx.fillRect(x, base - bh, bw + 1, bh + 2);
+        ctx.fillStyle = 'rgba(251,191,36,0.35)';
+        for (let wy = base - bh + 6; wy < base - 6; wy += 9) for (let wx = x + 4; wx < x + bw - 4; wx += 8) if ((wx * 7 + wy * 13 + b.lit * 100) % 5 < 1.2) ctx.fillRect(wx, wy, 3, 4);
+        x += bw;
+      });
+      // court
+      const far = P(0, 0, 40).y;
+      const fg = ctx.createLinearGradient(0, far, 0, H);
+      fg.addColorStop(0, '#1e293b'); fg.addColorStop(1, '#334155');
+      ctx.fillStyle = fg; ctx.fillRect(0, far, W, H - far);
+      // fence posts
+      ctx.strokeStyle = 'rgba(148,163,184,0.18)'; ctx.lineWidth = 1;
+      for (let fx = -14; fx <= 14; fx += 1.2) { const a = P(fx, 0, 14), b2 = P(fx, 3.6, 14); ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b2.x, b2.y); ctx.stroke(); }
+      const ft = P(-14, 3.6, 14), ft2 = P(14, 3.6, 14); ctx.beginPath(); ctx.moveTo(ft.x, ft.y); ctx.lineTo(ft2.x, ft2.y); ctx.stroke();
+      // distance lines on the floor (15 / 20 / 3PT / 25 ft)
+      [[4.57, '15 FT'], [6.1, '20 FT'], [7.24, '3PT']].forEach(([z, label]) => {
+        const a = P(-6, 0, z + RELEASE.z), b2 = P(6, 0, z + RELEASE.z);
+        ctx.strokeStyle = label === '3PT' ? 'rgba(249,115,22,0.55)' : 'rgba(226,232,240,0.18)';
+        ctx.lineWidth = label === '3PT' ? 2 : 1; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b2.x, b2.y); ctx.stroke();
+        ctx.fillStyle = label === '3PT' ? 'rgba(249,115,22,0.8)' : 'rgba(226,232,240,0.35)'; ctx.font = '600 10px ui-monospace,monospace'; ctx.textAlign = label === '3PT' ? 'right' : 'left'; ctx.fillText(label, label === '3PT' ? W - 8 : 8, a.y - 3); ctx.textAlign = 'left';
+      });
+
+      // hoop
+      const { n, B, U } = boardFrame(rim);
+      // shadow
+      const sh = P(rim.x, 0, rim.z), shs = P(rim.x + RIM_R, 0, rim.z);
+      ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.ellipse(sh.x, sh.y, Math.abs(shs.x - sh.x) * 1.6, Math.abs(shs.x - sh.x) * 0.35, 0, 0, Math.PI * 2); ctx.fill();
+      // pole
+      const poleBase = { x: rim.x + n.x * 1.25, z: rim.z + n.z * 1.25 };
+      const p1 = P(poleBase.x, 0, poleBase.z), p2 = P(poleBase.x, B.y - 0.2, poleBase.z), p3 = P(B.x + n.x * 0.05, B.y - 0.2, B.z + n.z * 0.05);
+      ctx.strokeStyle = '#475569'; ctx.lineWidth = Math.max(3, p1.s * 0.12); ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.lineTo(p3.x, p3.y); ctx.stroke();
+      // board
+      const corner = (a, b2) => P(B.x + U.x * a * BOARD_HALF_W, B.y + b2 * BOARD_HALF_H, B.z + U.z * a * BOARD_HALF_W);
+      const c1 = corner(-1, 1), c2 = corner(1, 1), c3 = corner(1, -1), c4 = corner(-1, -1);
+      ctx.fillStyle = 'rgba(241,245,249,0.16)'; ctx.strokeStyle = 'rgba(241,245,249,0.85)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(c1.x, c1.y); ctx.lineTo(c2.x, c2.y); ctx.lineTo(c3.x, c3.y); ctx.lineTo(c4.x, c4.y); ctx.closePath(); ctx.fill(); ctx.stroke();
+      // shooter's square
+      const sq = (a, b2) => P(B.x + U.x * a * 0.305, RIM_Y + 0.15 + b2 * 0.225, B.z + U.z * a * 0.305);
+      const s1 = sq(-1, 2), s2 = sq(1, 2), s3 = sq(1, 0), s4 = sq(-1, 0);
+      ctx.strokeStyle = 'rgba(249,115,22,0.9)'; ctx.beginPath(); ctx.moveTo(s1.x, s1.y); ctx.lineTo(s2.x, s2.y); ctx.lineTo(s3.x, s3.y); ctx.lineTo(s4.x, s4.y); ctx.closePath(); ctx.stroke();
+
+      const ring = (y, r) => Array.from({ length: 33 }, (_, i) => { const a = (i / 32) * Math.PI * 2; return { a, ...P(rim.x + Math.cos(a) * r, y, rim.z + Math.sin(a) * r), z: rim.z + Math.sin(a) * r }; });
+      const top = ring(RIM_Y, RIM_R), bot = ring(RIM_Y - 0.42, RIM_R * 0.55);
+      const drawNet = (front) => {
+        ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = 1;
+        for (let i = 0; i < 32; i += 2) {
+          const isFront = Math.sin(top[i].a) < 0; if (isFront !== front) continue;
+          ctx.beginPath(); ctx.moveTo(top[i].x, top[i].y); ctx.lineTo(bot[(i + 3) % 32].x, bot[(i + 3) % 32].y);
+          ctx.moveTo(top[i].x, top[i].y); ctx.lineTo(bot[(i + 29) % 32].x, bot[(i + 29) % 32].y); ctx.stroke();
+        }
+      };
+      const drawRim = (front) => {
+        ctx.strokeStyle = '#ea580c'; ctx.lineWidth = Math.max(2, top[0].s * 0.03);
+        ctx.beginPath(); let started = false;
+        for (let i = 0; i <= 32; i++) { const isFront = Math.sin(top[i].a) < 0.05; if (isFront !== front) { started = false; continue; } if (!started) { ctx.moveTo(top[i].x, top[i].y); started = true; } else ctx.lineTo(top[i].x, top[i].y); }
+        ctx.stroke();
+      };
+      drawNet(false); drawRim(false);
+      return { drawFront: () => { drawNet(true); drawRim(true); } };
+    };
+
+    const drawBall = () => {
+      const s = S.current, b = s.ball;
+      // trail
+      ctx.fillStyle = 'rgba(249,115,22,0.25)';
+      s.trail.forEach((p, i) => { if (i % 3) return; const q = P(p.x, p.y, p.z); ctx.beginPath(); ctx.arc(q.x, q.y, Math.max(1, q.s * 0.025), 0, Math.PI * 2); ctx.fill(); });
+      const sh = P(b.x, 0, b.z);
+      ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.ellipse(sh.x, sh.y, sh.s * BALL_R, sh.s * BALL_R * 0.3, 0, 0, Math.PI * 2); ctx.fill();
+      const p = P(b.x, b.y, b.z), r = p.s * BALL_R;
+      const gr = ctx.createRadialGradient(p.x - r * 0.35, p.y - r * 0.35, r * 0.1, p.x, p.y, r);
+      gr.addColorStop(0, '#fdba74'); gr.addColorStop(1, '#c2410c');
+      ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = 'rgba(30,10,0,0.7)'; ctx.lineWidth = Math.max(1, r * 0.08);
+      const spin = s.t * (s.phase === 'flight' ? -9 : 0);
+      ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(p.x, p.y, r * Math.abs(Math.cos(spin)), r, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(p.x - r, p.y); ctx.lineTo(p.x + r, p.y); ctx.stroke();
+    };
+
+    const drawAim = () => {
+      const s = S.current;
+      if (s.phase !== 'charge') return;
+      const yaw = (s.aim * Math.PI) / 180;
+      ctx.setLineDash([6, 8]); ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 2;
+      const a = P(RELEASE.x, 0, 1), b2 = P(RELEASE.x + Math.sin(yaw) * 9, 0, 1 + Math.cos(yaw) * 9);
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b2.x, b2.y); ctx.stroke(); ctx.setLineDash([]);
+    };
+
+    const frame = (ts) => {
+      const dt = Math.min(0.05, (ts - last) / 1000); last = ts;
+      const s = S.current; s.t += dt;
+      updateRim(dt);
+
+      if (s.phase === 'dribble') {
+        s.dribT += dt;
+        const T = 0.42, k = Math.min(1, s.dribT / T);
+        s.ball.x = DRIBBLE.x; s.ball.z = DRIBBLE.z;
+        s.ball.y = BALL_R + (1.0 - BALL_R) * Math.abs(Math.cos(k * Math.PI));
+        if (k >= 0.5 && !s.bounced) { s.bounced = true; sfx('bounce'); }
+        if (k >= 1) {
+          s.bounced = false;
+          if (s.dribbles >= 2) { s.phase = 'set'; s.setT = 0; }
+        }
+      } else if (s.phase === 'set' || s.phase === 'charge') {
+        s.setT = (s.setT || 0) + dt;
+        const k = Math.min(1, s.setT / 0.25);
+        s.ball.x = DRIBBLE.x + (RELEASE.x - DRIBBLE.x) * k;
+        s.ball.z = DRIBBLE.z + (RELEASE.z - DRIBBLE.z) * k;
+        const rise = s.phase === 'charge' ? Math.min(1, s.hold / 1.05) * 0.25 : 0;
+        s.ball.y = 1.0 + (RELEASE.y - 1.0 - 0.25) * k + rise;
+        if (s.phase === 'charge') s.hold = now() - s.pressT;
+      } else if (s.phase === 'flight') {
+        for (let i = 0; i < 6; i++) stepBall(dt / 6);
+        s.trail.push({ x: s.ball.x, y: s.ball.y, z: s.ball.z }); if (s.trail.length > 120) s.trail.shift();
+        if (s.flightT > 3.2 || s.floorHits >= 2 || s.ball.z > s.rim.z + 4 || s.ball.z < -2) finishShot();
+      } else if (s.phase === 'result') {
+        s.resultT += dt;
+        if (s.floorHits < 4) for (let i = 0; i < 6; i++) stepBall(dt / 6);
+        if (s.resultT > 1.1) resetBall();
+      }
+
+      ctx.clearRect(0, 0, W, H);
+      const hoop = drawScene();
+      drawAim();
+      const behind = S.current.ball.z > S.current.rim.z;
+      if (behind) { drawBall(); hoop.drawFront(); } else { hoop.drawFront(); drawBall(); }
+
+      hudT += dt;
+      if (hudT > 0.08) {
+        hudT = 0;
+        const d = Math.hypot(s.rim.x - RELEASE.x, s.rim.z - RELEASE.z);
+        const prompt =
+          s.phase === 'ready' ? 'Tap to dribble · 2 bounces' :
+          s.phase === 'dribble' ? (s.dribbles < 2 ? 'One more bounce…' : 'Gather…') :
+          s.phase === 'set' ? 'Hold to rise · drag to aim · let go to shoot' :
+          s.phase === 'charge' ? 'Let go at the top…' : '';
+        setHud({ prompt, dist: Math.round(d * M_TO_FT), angle: Math.round((s.rim.yaw * 180) / Math.PI), power: s.phase === 'charge' ? Math.min(1, s.hold / 1.05) : 0, phase: s.phase, dribbles: s.dribbles, aim: s.aim });
+      }
+      raf = requestAnimationFrame(frame);
+    };
+    raf = requestAnimationFrame(frame);
+    return () => { cancelAnimationFrame(raf); ro.disconnect(); };
+  }, [active]);
+
+  useEffect(() => { if (!flash) return; const id = setTimeout(() => setFlash(null), 1400); return () => clearTimeout(id); }, [flash]);
+
+  const pct = stats.att ? Math.round((stats.makes / stats.att) * 100) : 0;
+
+  return (
+    <div className="p-4 md:p-8 max-w-3xl mx-auto space-y-4 animate-in fade-in duration-500">
+      <div className="flex items-end justify-between gap-3">
+        <div>
+          <h2 className="text-2xl font-black italic text-white flex items-center gap-2"><Target className="text-orange-500" /> SHOOTING BOOTH</h2>
+          <p className="text-slate-400 text-xs mt-1">Two dribbles, rise, release. The rim won’t sit still.</p>
+        </div>
+        <button onClick={() => setMuted(m => !m)} className="p-2.5 rounded-xl bg-slate-800 border border-slate-700 text-slate-300 hover:text-white" aria-label={muted ? 'Sound on' : 'Sound off'}>
+          {muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
+        </button>
+      </div>
+
+      <div className="flex bg-slate-900 border border-slate-800 rounded-xl p-1">
+        {Object.entries(MODES).map(([k, m]) => (
+          <button key={k} onClick={() => setMode(k)} className={`flex-1 py-2 rounded-lg text-xs font-bold transition-all ${mode === k ? 'bg-orange-500 text-white shadow-[0_0_12px_rgba(249,115,22,0.4)]' : 'text-slate-400 hover:text-slate-200'}`}>
+            {m.label}<span className="hidden sm:inline font-normal opacity-80"> · {m.note}</span>
+          </button>
+        ))}
+      </div>
+
+      <div ref={wrapRef} className="relative rounded-2xl overflow-hidden border border-slate-800 shadow-2xl select-none touch-none bg-slate-950">
+        <canvas
+          ref={canvasRef}
+          className="block w-full cursor-pointer"
+          onPointerDown={onDown}
+          onPointerMove={onMove}
+          onPointerUp={onUp}
+          onPointerCancel={onUp}
+        />
+
+        <div className="absolute top-3 left-3 bg-slate-950/70 backdrop-blur rounded-xl px-3 py-2 border border-slate-700/60 pointer-events-none">
+          <p className="text-[10px] text-slate-400 font-bold tracking-widest">DISTANCE</p>
+          <p className="text-xl font-black text-white font-mono leading-none mt-0.5">{hud.dist}<span className="text-xs text-slate-400"> ft</span></p>
+          <p className="text-[10px] text-slate-500 font-mono mt-1">rim turned {Math.abs(hud.angle)}° {hud.angle > 2 ? 'right' : hud.angle < -2 ? 'left' : ''}</p>
+        </div>
+
+        <div className="absolute top-3 right-3 bg-slate-950/70 backdrop-blur rounded-xl px-3 py-2 border border-slate-700/60 text-right pointer-events-none">
+          <p className="text-[10px] text-slate-400 font-bold tracking-widest">MAKES</p>
+          <p className="text-xl font-black text-white font-mono leading-none mt-0.5">{stats.makes}<span className="text-slate-500">/{stats.att}</span></p>
+          <p className="text-[10px] text-orange-400 font-mono mt-1">{pct}% · streak {stats.streak}</p>
+        </div>
+
+        {hud.phase === 'charge' && (
+          <div className="absolute right-3 bottom-16 w-3 h-36 bg-slate-900/80 rounded-full border border-slate-700 overflow-hidden pointer-events-none">
+            <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-orange-600 to-yellow-300" style={{ height: `${hud.power * 100}%` }} />
+          </div>
+        )}
+
+        {(hud.phase === 'ready' || hud.phase === 'dribble') && (
+          <div className="absolute left-1/2 -translate-x-1/2 bottom-16 flex gap-2 pointer-events-none">
+            {[0, 1].map(i => <span key={i} className={`w-3 h-3 rounded-full border-2 ${hud.dribbles > i ? 'bg-orange-500 border-orange-500' : 'border-slate-400'}`} />)}
+          </div>
+        )}
+
+        {hud.prompt && (
+          <div className="absolute left-0 right-0 bottom-4 text-center pointer-events-none">
+            <span className="inline-block bg-slate-950/75 backdrop-blur text-white text-sm font-bold px-4 py-2 rounded-full border border-slate-700/60">{hud.prompt}</span>
+          </div>
+        )}
+
+        {flash && (
+          <div key={flash.id} className="absolute inset-x-0 top-1/3 text-center pointer-events-none animate-in zoom-in-75 fade-in duration-200">
+            <p className={`text-5xl font-black italic drop-shadow-[0_4px_12px_rgba(0,0,0,0.8)] ${flash.good ? 'text-green-400' : 'text-orange-400'}`}>{flash.big}</p>
+            <p className="text-white font-bold mt-1 drop-shadow">{flash.small} · {flash.ft} ft</p>
+          </div>
+        )}
+      </div>
+
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex items-center justify-between gap-4">
+        <div className="flex gap-1.5 flex-wrap">
+          {stats.last.length === 0 && <span className="text-xs text-slate-500">Your last 12 shots show here.</span>}
+          {stats.last.map((s, i) => (
+            <span key={i} title={`${s.ft} ft`} className={`w-7 h-7 rounded-full text-[9px] font-black flex items-center justify-center ${s.made ? 'bg-green-500/20 text-green-400 border border-green-500/40' : 'bg-slate-800 text-slate-500 border border-slate-700'}`}>{s.ft}</span>
+          ))}
+        </div>
+        <div className="text-right shrink-0">
+          <p className="text-[10px] text-slate-500 font-bold tracking-widest">BEST STREAK</p>
+          <p className="text-lg font-black text-orange-500 font-mono">{stats.best}</p>
+        </div>
+        <button onClick={() => setStats({ makes: 0, att: 0, streak: 0, best: 0, last: [] })} className="p-2 rounded-lg text-slate-500 hover:text-white hover:bg-slate-800" aria-label="Reset stats"><RotateCcw size={16} /></button>
+      </div>
+
+      <p className="text-xs text-slate-500 leading-relaxed">
+        Dribble twice in rhythm and go straight into your shot: out-of-rhythm shots wobble more. The longer you hold, the higher you rise and the farther it goes. A turned rim brings the glass into play.
+      </p>
+    </div>
+  );
+}
