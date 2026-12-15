@@ -167,8 +167,82 @@ const HELI_PARTS = [
   { k: 'box', e: -0.4, n: -1.9, w: 0.5, d: 0.3, y0: 0, h: 0.55, col: HELI_DARK },
   { k: 'cyl', e: 0.4, n: 0, r: 0.35, y0: 3.7, h: 0.75, col: HELI_DARK },                    // the rotor mast
 ];
-const ROTOR_R = 17.17 / 2, HUB = [0.4, 0, 4.5];
+const ROTOR_R = 17.17 / 2, HUB = [0.4, 0, 4.55];
 let HELI_FACES = null;
+// A lofted hull: cross-sections (superellipses) from nose to tail, painted white above the waterline and Marine green
+// below, with wraparound cockpit glass and five cabin windows a side. Local frame: [forward, right, up] in metres.
+function buildHeli() {
+  const F = [];
+  const RGB = (h) => hexRgb(h);
+  const W_ = RGB(HELI_WHITE), G_ = RGB(HELI_GREEN), GL = RGB(HELI_GLASS), DK = RGB(HELI_DARK), GOLD = [196, 170, 110];
+  const face = (pts, col, out) => {
+    // normal from the polygon, turned to point away from `out` (a point inside the solid)
+    const a = pts[0], b = pts[1], c = pts[2];
+    let n = [(b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]), (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]), (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])];
+    const L = Math.hypot(...n) || 1; n = n.map((v) => v / L);
+    const m = pts.reduce((s, q) => [s[0] + q[0] / pts.length, s[1] + q[1] / pts.length, s[2] + q[2] / pts.length], [0, 0, 0]);
+    if ((m[0] - out[0]) * n[0] + (m[1] - out[1]) * n[1] + (m[2] - out[2]) * n[2] < 0) n = n.map((v) => -v);
+    F.push({ pts, nrm: n, rgb: col, gloss: true });
+  };
+  const loft = (st, seg, ex, paint) => {
+    const ring = st.map(([x, w, h, c]) => Array.from({ length: seg }, (_, i) => {
+      const t = (i / seg) * Math.PI * 2, ct = Math.cos(t), sn = Math.sin(t);
+      const sx = Math.sign(ct) * Math.abs(ct) ** (2 / ex), sz = Math.sign(sn) * Math.abs(sn) ** (2 / ex);
+      return [x, sx * w, c + sz * h, sn, ct];
+    }));
+    for (let k = 0; k < st.length - 1; k++) for (let i = 0; i < seg; i++) {
+      const j = (i + 1) % seg, A = ring[k][i], B = ring[k][j], C = ring[k + 1][j], D = ring[k + 1][i];
+      const mid = [(st[k][0] + st[k + 1][0]) / 2, 0, (st[k][3] + st[k + 1][3]) / 2];
+      face([A, B, C, D].map((q) => q.slice(0, 3)), paint(k, (A[3] + B[3]) / 2, (A[4] + B[4]) / 2, (st[k][0] + st[k + 1][0]) / 2), mid);
+    }
+    // caps
+    const cap = (k) => { const r = ring[k].map((q) => q.slice(0, 3)); face(r, paint(k, 0, 1, st[k][0]), [st[k][0] + (k ? 1 : -1), 0, st[k][3]]); };
+    cap(0); cap(st.length - 1);
+  };
+  // the fuselage: [x, half-width, half-height, centre height]
+  const hull = [[7.3, 0.12, 0.16, 1.55], [7.0, 0.62, 0.56, 1.58], [6.4, 0.98, 0.86, 1.66], [5.5, 1.18, 1.08, 1.78], [4.4, 1.3, 1.2, 1.86],
+                [2.4, 1.36, 1.26, 1.88], [-0.4, 1.36, 1.26, 1.88], [-2.6, 1.3, 1.2, 1.94], [-4.0, 1.02, 1.0, 2.16], [-5.6, 0.62, 0.64, 2.44],
+                [-7.6, 0.42, 0.46, 2.6], [-9.6, 0.32, 0.4, 2.74], [-10.7, 0.24, 0.42, 2.86]];
+  loft(hull, 18, 2.6, (k, sn, ct, x) => {
+    if (x > 5.2 && sn > 0.12 && ct > -0.2 && x < 7.05) return GL;               // the cockpit glass wraps the nose
+    if (x > 6.95) return G_;
+    if (sn > -0.12) return Math.abs(sn + 0.12) < 0.06 && x < 5 ? GOLD : W_;       // white top, a fine gold line at the waterline
+    return G_;
+  });
+  // the engine hump and gearbox over the cabin
+  loft([[3.4, 0.2, 0.08, 3.06], [2.8, 0.82, 0.42, 3.12], [0.6, 0.9, 0.5, 3.2], [-1.8, 0.82, 0.42, 3.16], [-3.4, 0.3, 0.14, 3.0]], 14, 3, () => W_);
+  // the tail fin, swept back, and the stabiliser
+  const fin = [[-9.7, 2.9], [-10.9, 2.9], [-11.9, 5.0], [-11.1, 5.1]];
+  const finPts = (y) => fin.map(([x, z]) => [x, y, z]);
+  face(finPts(0.14), W_, [-10.8, 0, 3.9]); face(finPts(-0.14), W_, [-10.8, 0, 3.9]);
+  for (let i = 0; i < 4; i++) { const a = fin[i], b = fin[(i + 1) % 4]; face([[a[0], 0.14, a[1]], [b[0], 0.14, b[1]], [b[0], -0.14, b[1]], [a[0], -0.14, a[1]]], W_, [-10.8, 0, 3.9]); }
+  const stab = [[-11.2, 0.15, 4.75], [-11.9, 0.15, 4.8], [-12.0, 2.0, 4.82], [-11.5, 2.0, 4.8]];
+  face(stab, W_, [-11.5, 1, 4.0]); face(stab.map(([x, y, z]) => [x, y, z + 0.1]), W_, [-11.5, 1, 6]);
+  // wheels
+  for (const [x, y] of [[4.6, 0], [-0.4, 1.95], [-0.4, -1.95]]) loft([[x + 0.32, 0.12, 0.05, 0.32], [x, 0.14, 0.3, 0.32], [x - 0.32, 0.12, 0.05, 0.32]].map(([a, w, h, c]) => [a, w, h, c]), 10, 2, () => DK);
+  // the cabin windows, five a side, dark panes on the white
+  for (const sd of [-1, 1]) for (let i = 0; i < 5; i++) {
+    const x0 = 3.0 - i * 1.15, y = sd * 1.37, z0 = 2.05, z1 = 2.6;
+    const pts = [[x0, y, z0], [x0 - 0.62, y, z0], [x0 - 0.62, y, z1], [x0, y, z1]];
+    F.push({ pts, nrm: [0, sd, 0], rgb: GL, gloss: true, bias: -0.05 });
+  }
+  return F;
+}
+// sponsons: built beside the hull (kept separate so they can be offset to each side)
+function heliSponsons() {
+  const out = [];
+  for (const sd of [-1, 1]) {
+    const st = [[1.0, 0.06, 0.06], [0.6, 0.42, 0.36], [-1.4, 0.46, 0.4], [-2.1, 0.08, 0.06]];
+    const seg = 12, cy = sd * 1.55, cz = 0.95;
+    const ring = st.map(([x, w, h]) => Array.from({ length: seg }, (_, i) => { const t = (i / seg) * Math.PI * 2; return [x, cy + Math.cos(t) * w, cz + Math.sin(t) * h]; }));
+    for (let k = 0; k < st.length - 1; k++) for (let i = 0; i < seg; i++) {
+      const j = (i + 1) % seg, pts = [ring[k][i], ring[k][j], ring[k + 1][j], ring[k + 1][i]];
+      const t = ((i + 0.5) / seg) * Math.PI * 2;
+      out.push({ pts, nrm: [0, Math.cos(t), Math.sin(t)], rgb: hexRgb(HELI_GREEN), gloss: true });
+    }
+  }
+  return out;
+}
 
 // ---- world solids → faces (in E,N,U metres). Built once per register. ----
 const hexRgb = (h) => { const n = parseInt(h.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
@@ -231,6 +305,13 @@ function buildWorld(W) {
     }
   };
   W.places.forEach((pl) => { if (pl.parts) pl.parts(pl).forEach(add); });
+  // park benches: a dark green seat and back, 1.8 m long
+  (W.benches || []).forEach((b) => {
+    add({ k: 'box', e: b.e, n: b.n, w: 1.8, d: 0.45, y0: 0.42, h: 0.06, col: '#2f4a36' });
+    add({ k: 'box', e: b.e, n: b.n + Math.sign(b.n) * 0.22 * 0, w: 1.8, d: 0.06, y0: 0.48, h: 0.42, col: '#2f4a36' });
+    add({ k: 'box', e: b.e - 0.8, n: b.n, w: 0.08, d: 0.45, y0: 0, h: 0.45, col: '#1f2a24' });
+    add({ k: 'box', e: b.e + 0.8, n: b.n, w: 0.08, d: 0.45, y0: 0, h: 0.45, col: '#1f2a24' });
+  });
   return faces;
 }
 const shadeHex = (hex, k) => { const [r, g, b] = hexRgb(hex); const c = (v) => Math.round(Math.min(255, v * k)).toString(16).padStart(2, '0'); return `#${c(r)}${c(g)}${c(b)}`; };
@@ -717,7 +798,7 @@ export default function ShootingBooth({ active = true }) {
         const k = (tt - ends[5]) / HELI_LEG[5], q = k * k;
         const b = add(add(spot, ahead, 1600), right, -900), c = add(spot, ahead, 220);
         pos = { e: (1 - q) ** 2 * spot.e + 2 * (1 - q) * q * c.e + q * q * b.e, n: (1 - q) ** 2 * spot.n + 2 * (1 - q) * q * c.n + q * q * b.n };
-        u = 18 + 260 * q; pitch = 0.14 * Math.min(1, k * 4); phase = 'depart';
+        u = 18 + 260 * q; pitch = 0.09 * Math.min(1, k * 4); phase = 'depart';
       }
       return { ...pos, u, rpm, pitch, phase };
     };
@@ -823,7 +904,7 @@ export default function ShootingBooth({ active = true }) {
       };
       // mowing stripes down the central panel, the gravel walks, the Reflecting Pool
       for (let k = -6; k < 6; k++) if (k % 2 === 0) { const n0 = off.n + k * 7; groundPoly([[-3200, n0], [3200, n0], [3200, n0 + 7], [-3200, n0 + 7]], 'rgba(255,255,255,0.05)'); }
-      Wd.walks.forEach((wk) => groundPoly([[-200, wk.n - wk.w / 2], [1500, wk.n - wk.w / 2], [1500, wk.n + wk.w / 2], [-200, wk.n + wk.w / 2]], 'rgba(214,201,170,0.75)'));
+      Wd.walks.forEach((wk) => groundPoly([[-200, wk.n - wk.w / 2], [1500, wk.n - wk.w / 2], [1500, wk.n + wk.w / 2], [-200, wk.n + wk.w / 2]], wk.col || 'rgba(214,201,170,0.75)'));
       Wd.places.forEach((pl) => { if (pl.flat) { const f = pl.flat; groundPoly([[pl.e - f.w / 2, pl.n - f.d / 2], [pl.e + f.w / 2, pl.n - f.d / 2], [pl.e + f.w / 2, pl.n + f.d / 2], [pl.e - f.w / 2, pl.n + f.d / 2]], f.col); } });
 
       // solids and trees, far to near
@@ -843,7 +924,7 @@ export default function ShootingBooth({ active = true }) {
       if (s.heli) s.heliLast = nowMs;
       // Marine One, when she is flying
       if (s.heli) {
-        if (!HELI_FACES) HELI_FACES = buildWorld({ places: [{ parts: () => HELI_PARTS }] });
+        if (!HELI_FACES) HELI_FACES = [...buildHeli(), ...heliSponsons()];
         const ahead = { e: -flip, n: 0 }, right = { e: 0, n: flip };
         const spot = { e: off.e - flip * 56, n: off.n - flip * 14 };   // open grass, ahead and to the left of the court
         const tt = (performance.now() - s.heli.t0) / 1000;
@@ -879,6 +960,16 @@ export default function ShootingBooth({ active = true }) {
           const hub = X(HUB), hc = T(hub[0], hub[1], hub[2]);
           s.heli.rot = (s.heli.rot || 0) + h.rpm * 0.9;
           if (hc[2] - CAM.z > NEAR) items.push({ d: Math.hypot(hc[0], hc[1] - CAM.y, hc[2] - CAM.z) - 3, rotor: { X, h, flip } });
+          // her shadow on the grass, sharper and darker as she comes down
+          if (h.u < 120) {
+            const sunTan = 1 / Math.max(0.15, Math.tan(sunE));
+            const se = h.e - Math.sin(sunA) * h.u * sunTan, sn = h.n - Math.cos(sunA) * h.u * sunTan;
+            const gq = T(se, sn, 0);
+            if (gq[2] - CAM.z > NEAR) {
+              const c0 = P(gq[0], 0, gq[2]), a = 0.32 * (1 - h.u / 120) * (1 - night);
+              ctx.fillStyle = `rgba(10,20,6,${a})`; ctx.beginPath(); ctx.ellipse(c0.x, c0.y, c0.s * 9, c0.s * 2.2, 0, 0, Math.PI * 2); ctx.fill();
+            }
+          }
           // downwash: the grass flattens and shimmers in a ring under her when she is low
           if (h.u < 30 && h.rpm > 0.5) {
             const gp = T(h.e, h.n, 0);
@@ -916,11 +1007,31 @@ export default function ShootingBooth({ active = true }) {
           }
           // the four blades, smeared when fast
           const rot = S.current.heli ? S.current.heli.rot : 0;
-          ctx.strokeStyle = `rgba(28,30,34,${fast ? 0.35 : 0.9})`; ctx.lineCap = 'round';
-          ctx.lineWidth = Math.max(1, hp.s * 0.45);
+          // the four broad blades (chord about half a metre), smeared into ghosts when the rotor is at speed
+          const bladeQuad = (a) => {
+            const pts = [[0.5, -0.26], [ROTOR_R, -0.22], [ROTOR_R, 0.22], [0.5, 0.26]].map(([r, w]) => {
+              const wq = X([HUB[0] + Math.cos(a) * r - Math.sin(a) * w, HUB[1] + Math.sin(a) * r + Math.cos(a) * w, HUB[2] + (r / ROTOR_R) * -0.25 * (1 - h.rpm * 0.6)]);
+              const q = T(wq[0], wq[1], wq[2]); return q[2] - CAM.z > NEAR ? P(q[0], q[1], q[2]) : null;
+            });
+            if (pts.some((p) => !p)) return;
+            ctx.beginPath(); pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.closePath(); ctx.fill();
+          };
+          const ghosts = fast ? 3 : 1;
+          for (let g = 0; g < ghosts; g++) {
+            ctx.fillStyle = `rgba(32,34,38,${fast ? 0.22 - g * 0.06 : 0.95})`;
+            for (let b = 0; b < 4; b++) bladeQuad(rot - g * 0.12 + (b * Math.PI) / 2);
+          }
+          // the rotor head
+          ctx.fillStyle = '#2a2d31'; ctx.beginPath(); ctx.arc(hp.x, hp.y, Math.max(1.5, hp.s * 0.45), 0, Math.PI * 2); ctx.fill();
+          // the tail rotor, on the left of the fin: a disc and four blades turning in the vertical
+          const trc = [-11.3, -0.36, 4.05], TR = 1.6, tps = [];
+          for (let i = 0; i < 20; i++) { const t = (i / 20) * Math.PI * 2; const w = X([trc[0] + Math.cos(t) * TR, trc[1], trc[2] + Math.sin(t) * TR]); const q = T(w[0], w[1], w[2]); if (q[2] - CAM.z > NEAR) tps.push(P(q[0], q[1], q[2])); }
+          if (tps.length === 20) { ctx.fillStyle = `rgba(30,32,36,${fast ? 0.2 : 0.08})`; ctx.beginPath(); tps.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.closePath(); ctx.fill(); }
+          ctx.strokeStyle = 'rgba(30,32,36,0.8)'; ctx.lineWidth = Math.max(1, hp.s * 0.18);
           for (let b = 0; b < 4; b++) {
-            const a = rot + (b * Math.PI) / 2, tip = ptAt(a, ROTOR_R);
-            if (tip) { ctx.beginPath(); ctx.moveTo(hp.x, hp.y); ctx.lineTo(tip.x, tip.y); ctx.stroke(); }
+            const a = rot * 4.7 + (b * Math.PI) / 2, w0 = X(trc), w1 = X([trc[0] + Math.cos(a) * TR, trc[1], trc[2] + Math.sin(a) * TR]);
+            const q0 = T(w0[0], w0[1], w0[2]), q1 = T(w1[0], w1[1], w1[2]);
+            if (q0[2] - CAM.z > NEAR && q1[2] - CAM.z > NEAR) { const p0 = P(q0[0], q0[1], q0[2]), p1 = P(q1[0], q1[1], q1[2]); ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke(); }
           }
           // the tail rotor and the lights: red beacon on top and below, white strobe
           const blink = (Math.floor(performance.now() / 700) % 2) === 0, strobe = (performance.now() % 1300) < 90;
@@ -942,8 +1053,17 @@ export default function ShootingBooth({ active = true }) {
           const lam = Math.max(0, f.nrm[0] * L[0] + f.nrm[1] * L[1] + f.nrm[2] * L[2]);
           let k = (0.58 + 0.5 * lam) * gain;
           // after dark the white monuments are floodlit
-          if (night > 0 && f.rgb[0] + f.rgb[1] + f.rgb[2] > 630) k = k * (1 - night) + night * (0.82 + 0.12 * Math.abs(f.nrm[2] < 0.5 ? 1 : 0.3));
-          const c = haze(f.rgb.map((v) => Math.min(255, v * k)), it.d);
+          if (night > 0 && !f.gloss && f.rgb[0] + f.rgb[1] + f.rgb[2] > 630) k = k * (1 - night) + night * (0.82 + 0.12 * Math.abs(f.nrm[2] < 0.5 ? 1 : 0.3));
+          if (f.gloss && night > 0) k = Math.max(k, 0.3 * night);
+          let spec = 0;
+          if (f.gloss) {
+            // a gloss highlight on the paint: the sun reflected toward the eye
+            const n = TN(f.nrm), l = TN(L), c0 = it.cp.reduce((a, q) => [a[0] + q[0] / it.cp.length, a[1] + q[1] / it.cp.length, a[2] + q[2] / it.cp.length], [0, 0, 0]);
+            const v = [-c0[0], CAM.y - c0[1], CAM.z - c0[2]], vl = Math.hypot(...v) || 1;
+            const dn = n[0] * l[0] + n[1] * l[1] + n[2] * l[2], r = [2 * dn * n[0] - l[0], 2 * dn * n[1] - l[1], 2 * dn * n[2] - l[2]];
+            spec = Math.max(0, (r[0] * v[0] + r[1] * v[1] + r[2] * v[2]) / vl) ** 28 * 180 * gain * (1 - night);
+          }
+          const c = haze(f.rgb.map((v) => Math.min(255, v * k + spec)), it.d);
           ctx.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`; ctx.fill();
           ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = 0.6; ctx.stroke();   // seal hairline gaps
         } else {
@@ -955,7 +1075,7 @@ export default function ShootingBooth({ active = true }) {
             const spr = tintedElm(sc, Math.floor(sd * nSpr) % nSpr, band, HAZE, hk, gain);
             if (spr) {
               const base = P(b[0], 0, b[2]), dh = base.s * t.h * 1.12, dw = dh * (spr.width / spr.height);
-              ctx.fillStyle = `rgba(20,30,10,${0.22 * gain})`; ctx.beginPath(); ctx.ellipse(base.x, base.y, dw * 0.38, Math.max(1, dw * 0.06), 0, 0, Math.PI * 2); ctx.fill();   // its pool of shade
+              ctx.fillStyle = `rgba(20,30,10,${0.12 * gain})`; ctx.beginPath(); ctx.ellipse(base.x, base.y, dw * 0.26, Math.max(1, dw * 0.035), 0, 0, Math.PI * 2); ctx.fill();   // its pool of shade
               ctx.save(); ctx.translate(base.x, base.y);
               if (sd > 0.5) ctx.scale(-1, 1);
               ctx.drawImage(spr, -dw / 2, -dh, dw, dh); ctx.restore();
@@ -1416,7 +1536,7 @@ export default function ShootingBooth({ active = true }) {
                 <path d="M -36 0 L -36 9 A 38 38 0 0 0 36 9 L 36 0" fill="none" stroke="#64748b" />
                 <circle cx="0" cy="5" r="2.2" fill="none" stroke="#f97316" />
                 {ANGLES.map((a, i) => {
-                  const d = Math.min(46, 8 + spot * 4.2);
+                  const d = Math.min(46, 16 + spot * 4.2);
                   const th = (a.deg * Math.PI) / 180;
                   const cx = Math.sin(th) * d, cy = 5 + Math.cos(th) * d * 0.95;
                   return (

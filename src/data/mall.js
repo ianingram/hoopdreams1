@@ -1,9 +1,10 @@
 // THE NATIONAL MALL — a register for the Shooting Booth, built the Halo-Deck way.
 // Every piece is placed by its real latitude/longitude and built to published measurements.
 // Places are metres EAST and NORTH of the hoop, which stands on the central grass panel of the Mall
-// at 38.88970 N, 77.0301 W (between 14th and 12th Streets, 20 m north of the axis, about 450 m east of
+// at 38.88979 N, 77.0301 W (between 14th and 12th Streets, 30 m north of the axis, about 450 m east of
 // the Washington Monument), the backboard toward the Monument. Down the axis the backboard would hide
-// the obelisk, so the court sits a little north of it and the Monument rises beside the glass.
+// the obelisk, so the court sits north of it, near the north elm panel: the Monument rises beside the glass
+// and the gravel walk runs off under the elms on the right.
 //
 // What is MEASURED (sources below): the Washington Monument's height (555 ft 5 1/8 in), its base
 // (55 ft 1.5 in square) and shaft top (just under 40 ft square at 500 ft), the 55 ft pyramidion;
@@ -21,7 +22,7 @@
 // (a mature American elm, about 22 m); the museums' cornice details. Buildings are simple solids, not
 // facades: columns are drawn as bands, windows are not drawn.
 
-const LAT0 = 38.88970, LON0 = -77.0301;   // 20 m north of the Mall axis (38.88952 here, between the Monument and the Capitol), about 450 m east of the Monument
+const LAT0 = 38.88979, LON0 = -77.0301;   // 30 m north of the Mall axis (38.88952 here, between the Monument and the Capitol), about 450 m east of the Monument
 const M_LAT = 110574, M_LON = 111320 * Math.cos((LAT0 * Math.PI) / 180);
 const at = (lat, lon) => ({ e: (lon - LON0) * M_LON, n: (lat - LAT0) * M_LAT });
 const ft = (f) => f * 0.3048;
@@ -86,7 +87,7 @@ P.castle = { ...at(38.8887472, -77.0259972), name: 'The Smithsonian Castle', par
 const ELMS = [];
 {
   const w0 = at(LAT0, -77.0323).e, w1 = at(LAT0, -77.0137).e, axis = at(38.88952, LON0).n;
-  const rows = [ft(150), ft(150) + 11, ft(150) + 22, ft(150) + 33];
+  const rows = [ft(150), ft(150) + 8, ft(150) + 24, ft(150) + 32];   // two rows either side of the gravel walk
   rows.forEach((r, ri) => [-1, 1].forEach((sd) => {
     for (let e = w0 + (ri % 2) * 10; e <= w1; e += 21) {
       // gaps where the cross streets run through
@@ -96,14 +97,32 @@ const ELMS = [];
   }));
 }
 
-// A second court for the Capitol view: on the lawn near 4th Street, 22 m south of the axis, about 730 m from the Capitol.
-export const MALL_EAST_SPOT = at(38.8895, -77.0175);
+// A second court for the Capitol view: on the lawn near 4th Street, 30 m south of the axis (by the south elm panel), about 730 m from the Capitol.
+export const MALL_EAST_SPOT = at(38.88925, -77.0175);
 export const MALL = {
   origin: { lat: LAT0, lon: LON0 },
   places: [P.pool, P.lincoln, P.monument, P.castle, P.nmnh, P.capitol],
   elms: ELMS,
-  // the two gravel walks on the line of the old inner Mall drives, just inside the inner elm rows
-  walks: [{ n: at(38.88952, LON0).n + ft(150) - 6, w: 8 }, { n: at(38.88952, LON0).n - (ft(150) - 6), w: 8 }],
+  // The walks, from the NPS Cultural Landscape Inventory: the two former inner Mall drives are now gravel walks running
+  // under the elms (here between the second and third rows); Madison and Jefferson Drives, 40 ft wide, bound the Mall,
+  // with sidewalks paved half in gravel and half in exposed-aggregate concrete. Widths of the walks are schematic.
+  walks: (() => {
+    const ax = at(38.88952, LON0).n, out = [];
+    for (const sd of [-1, 1]) {
+      out.push({ n: ax + sd * (ft(150) + 16), w: 10, col: 'rgba(222,205,166,0.97)' });            // the gravel walk under the elms
+      out.push({ n: ax + sd * (ft(150) + 38), w: 2.6, col: 'rgba(206,190,156,0.92)' });           // the drive's sidewalk: gravel half
+      out.push({ n: ax + sd * (ft(150) + 40.6), w: 2.6, col: 'rgba(196,192,183,0.95)' });         // and concrete half
+      out.push({ n: ax + sd * (ft(150) + 41.9 + ft(20)), w: ft(40), col: 'rgba(72,76,82,0.96)' }); // Madison / Jefferson Drive
+    }
+    return out;
+  })(),
+  // benches line the walks, both sides, every 35 m (spacing schematic)
+  benches: (() => {
+    const ax = at(38.88952, LON0).n, w0 = at(LAT0, -77.0323).e, w1 = at(LAT0, -77.0137).e, out = [];
+    for (const sd of [-1, 1]) for (const edge of [-1, 1]) for (let e = w0 + 12; e < w1; e += 35)
+      out.push({ e, n: ax + sd * (ft(150) + 16) + edge * 5.6 });
+    return out;
+  })(),
   // painted American elms (Gemini, keyed from magenta), used as sprites at each tree's true place and height
   elmSprites: [0, 1, 2, 3].map((i) => `booth/mall/elm-${i}.webp`),
   sun: { az: 235, el: 38 },   // a summer afternoon, the sun in the south-west
