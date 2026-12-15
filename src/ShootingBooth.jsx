@@ -65,8 +65,26 @@ const LADDER = (c) => [
   { label: 'Three', d: c.arc + 0.15 },
 ];
 const STEP_BACK = 3; // makes in a row to earn the next spot
-const homeFor = (c, i = 0) => ({ x: 0, z: RELEASE.z + LADDER(c)[i].d, yaw: 0 });
-const HOME = homeFor(COURTS.nba, 0);
+// Where you stand around the rim. deg = angle from the court's centre line (0 = top of the key).
+const ANGLES = [
+  { key: 'lc', label: 'Left corner',  short: 'L corner', deg: -80 },
+  { key: 'lw', label: 'Left wing',    short: 'L wing',   deg: -45 },
+  { key: 'top', label: 'Top of the key', short: 'Top',   deg: 0 },
+  { key: 'rw', label: 'Right wing',   short: 'R wing',   deg: 45 },
+  { key: 'rc', label: 'Right corner', short: 'R corner', deg: 80 },
+];
+const TOP = 2;
+// distance for a ladder spot at an angle: the three follows the arc, then the straight corner line
+const spotDist = (c, i, a) => {
+  const L = LADDER(c);
+  if (i < L.length - 1) return L[i].d;
+  const th = Math.abs((ANGLES[a].deg * Math.PI) / 180);
+  const onArc = c.arc * Math.sin(th) <= c.corner ? c.arc : c.corner / Math.sin(th);
+  return onArc + 0.15;
+};
+// standing at an angle = the court turned the other way in front of you, rim still dead ahead
+const homeFor = (c, i = 0, a = TOP) => ({ x: 0, z: RELEASE.z + spotDist(c, i, a), yaw: (ANGLES[a].deg * Math.PI) / 180 });
+const HOME = homeFor(COURTS.nba, 0, TOP);
 
 const speedFor = (d, h = RIM_Y - RELEASE.y, ang = LAUNCH) =>
   Math.sqrt((G * d * d) / (2 * Math.cos(ang) ** 2 * (d * Math.tan(ang) - h)));
@@ -150,6 +168,12 @@ export default function ShootingBooth({ active = true }) {
   const spotRef = useRef(0);
   const [inRow, setInRow] = useState(0);
   const inRowRef = useRef(0);
+  const [angle, setAngle] = useState(TOP);
+  const angleRef = useRef(TOP);
+  const [drill, setDrill] = useState('ladder');
+  const drillRef = useRef('ladder');
+  useEffect(() => { drillRef.current = drill; }, [drill]);
+  const goAngle = (a) => { angleRef.current = a; setAngle(a); };
   const goSpot = (i) => { const n = Math.max(0, Math.min(LADDER(COURTS[court]).length - 1, i)); spotRef.current = n; setSpot(n); inRowRef.current = 0; setInRow(0); };
   const sceneRef = useRef('harlem');
   const imgs = useRef({});
@@ -199,8 +223,8 @@ export default function ShootingBooth({ active = true }) {
   useEffect(() => {
     const s = S.current; s.mode = mode;
     s.court = COURTS[court];
-    if (mode === 'still') { s.from = { ...s.rim }; s.to = homeFor(s.court, spot); s.glide = 0; }
-  }, [mode, court, spot]);
+    if (mode === 'still') { s.from = { ...s.rim }; s.to = homeFor(s.court, spot, angle); s.glide = 0; }
+  }, [mode, court, spot, angle]);
   useEffect(() => { soundOn.current = !muted; }, [muted]);
 
   // ---------- rim motion ----------
@@ -369,7 +393,23 @@ export default function ShootingBooth({ active = true }) {
     });
     s.shotsTaken = (s.shotsTaken || 0) + 1;
     // the ladder: three in a row at this spot earns the next one back
-    if (s.mode === 'still') {
+    if (s.mode === 'still' && drillRef.current === 'world') {
+      // Around the World: make it from here to move to the next spot; a full lap earns the step back
+      if (s.made) {
+        const ladder = LADDER(s.court);
+        const nextA = angleRef.current + 1;
+        if (nextA < ANGLES.length) {
+          setTimeout(() => { setFlash({ big: 'NEXT SPOT', small: ANGLES[nextA].label, good: true, ft: Math.round(spotDist(s.court, spotRef.current, nextA) * M_TO_FT), id: Date.now() }); goAngle(nextA); }, 900);
+        } else if (spotRef.current < ladder.length - 1) {
+          const next = spotRef.current + 1;
+          const sc = SCENES[sceneRef.current];
+          const portMsg = sc.ports ? ` · Now arriving: ${sc.ports[next % sc.ports.length].label}` : '';
+          setTimeout(() => { setFlash({ big: 'AROUND THE WORLD', small: `Lap done · step back to ${ladder[next].label}${portMsg}`, good: true, ft: Math.round(spotDist(s.court, next, 0) * M_TO_FT), id: Date.now() }); goAngle(0); goSpot(next); }, 900);
+        } else {
+          setTimeout(() => { setFlash({ big: 'WORLD TOUR!', small: 'Every spot, every distance', good: true, ft: Math.round(spotDist(s.court, spotRef.current, angleRef.current) * M_TO_FT), id: Date.now() }); }, 900);
+        }
+      }
+    } else if (s.mode === 'still') {
       inRowRef.current = s.made ? inRowRef.current + 1 : 0;
       const ladder = LADDER(s.court);
       if (inRowRef.current >= STEP_BACK && spotRef.current < ladder.length - 1) {
@@ -469,8 +509,12 @@ export default function ShootingBooth({ active = true }) {
         // scale so the painting's ground line lands on the fence line and the painting still covers the top
         let ih = yGround / ground, iw = ih * (img.width / img.height);
         if (iw < W) { iw = W; ih = iw * (img.height / img.width); }
+        if (iw < W * 1.6) { const k = (W * 1.6) / iw; iw *= k; ih *= k; }   // room to turn
         if (sc.deck) { iw *= 1.04; ih *= 1.04; }            // a little spare for the swell
-        const ix = (W - iw) / 2, iy = yGround - ih * ground;
+        // turning to face the rim from the wing or corner pans the view across the painting
+        const spare = (iw - W) / 2;
+        const pan = Math.max(-1, Math.min(1, s.rim.yaw / (Math.PI / 2))) * spare * 0.95;
+        const ix = (W - iw) / 2 + pan, iy = yGround - ih * ground;
         ctx.save();
         if (sc.deck) {
           // at sea: the horizon rolls and lifts slowly, the deck stays under your feet
@@ -789,7 +833,7 @@ export default function ShootingBooth({ active = true }) {
               <div className="flex-1 flex items-center justify-center gap-2 min-w-0">
                 <span className="text-[10px] text-slate-500 font-bold tracking-widest">SPOT {spot + 1}/{ladder.length}</span>
                 <span className="text-white font-black">{ladder[spot].label}</span>
-                <span className="flex gap-1 ml-1" title={`${STEP_BACK} in a row to step back`}>
+                <span className={`flex gap-1 ml-1 ${drill === 'world' ? 'hidden' : ''}`} title={`${STEP_BACK} in a row to step back`}>
                   {Array.from({ length: STEP_BACK }, (_, i) => <span key={i} className={`w-2 h-2 rounded-full ${inRow > i ? 'bg-green-400' : 'bg-slate-700'}`} />)}
                 </span>
               </div>
@@ -797,6 +841,35 @@ export default function ShootingBooth({ active = true }) {
             </div>
             <div className="flex gap-1 mt-1.5 px-1">
               {ladder.map((l, i) => <span key={i} className={`flex-1 h-1 rounded-full ${i < spot ? 'bg-green-500' : i === spot ? 'bg-orange-500' : 'bg-slate-800'}`} />)}
+            </div>
+            <div className="flex items-center gap-3 mt-2">
+              {/* mini half court: tap a spot to stand there */}
+              <svg viewBox="-60 -8 120 62" className="w-36 h-[74px] shrink-0" aria-label="Choose where to stand">
+                <rect x="-58" y="-6" width="116" height="58" rx="4" fill="#0f172a" stroke="#334155" />
+                <line x1="-58" y1="0" x2="58" y2="0" stroke="#64748b" />
+                <rect x="-10" y="0" width="20" height="24" fill="rgba(194,65,12,0.35)" stroke="#64748b" />
+                <path d="M -36 0 L -36 9 A 38 38 0 0 0 36 9 L 36 0" fill="none" stroke="#64748b" />
+                <circle cx="0" cy="5" r="2.2" fill="none" stroke="#f97316" />
+                {ANGLES.map((a, i) => {
+                  const d = Math.min(46, 8 + spot * 4.2);
+                  const th = (a.deg * Math.PI) / 180;
+                  const cx = Math.sin(th) * d, cy = 5 + Math.cos(th) * d * 0.95;
+                  return (
+                    <g key={a.key} onClick={() => goAngle(i)} className="cursor-pointer">
+                      <circle cx={cx} cy={Math.min(48, cy)} r="7" fill="transparent" />
+                      <circle cx={cx} cy={Math.min(48, cy)} r={i === angle ? 4.2 : 3} fill={i === angle ? '#f97316' : '#e2e8f0'} stroke="#0f172a" strokeWidth="1" />
+                    </g>
+                  );
+                })}
+              </svg>
+              <div className="flex-1 min-w-0">
+                <p className="text-white font-bold text-sm leading-tight">{ANGLES[angle].label}</p>
+                <p className="text-[11px] text-slate-400">{Math.round(spotDist(COURTS[court], spot, angle) * M_TO_FT)} ft · tap a dot to move</p>
+                <div className="flex bg-slate-800 rounded-lg p-0.5 mt-1.5 text-[11px] font-bold">
+                  <button onClick={() => setDrill('ladder')} className={`flex-1 py-1 rounded-md ${drill === 'ladder' ? 'bg-slate-100 text-slate-900' : 'text-slate-400'}`}>Ladder</button>
+                  <button onClick={() => { setDrill('world'); goAngle(0); }} className={`flex-1 py-1 rounded-md ${drill === 'world' ? 'bg-slate-100 text-slate-900' : 'text-slate-400'}`}>Around the World</button>
+                </div>
+              </div>
             </div>
           </div>
         );
