@@ -39,6 +39,17 @@ const SCENES = {
   harlem:   { label: 'Harlem',   src: 'booth/harlem.jpg',   ground: 0.766, court: '#2f5a4c', paint: '#9c3d22', line: 'rgba(246,236,214,0.88)', oob: '#5b4a3e', light: ['rgba(255,170,90,0.22)', 0.15] },
   village:  { label: 'Village',  src: 'booth/village.jpg',  ground: 0.80, court: '#3d5566', paint: '#8a4a2c', line: 'rgba(244,238,220,0.85)', oob: '#5c5a55', light: ['rgba(255,214,150,0.18)', 0.5] },
   brooklyn: { label: 'Brooklyn', src: 'booth/brooklyn.jpg', ground: 0.678, court: '#24465e', paint: '#7d3427', line: 'rgba(238,236,246,0.82)', oob: '#3b3d4d', light: ['rgba(255,150,120,0.16)', 0.8] },
+  cruise:   { label: 'Cruise ship', deck: true, court: '#2a6f8a', paint: '#1f5570', line: 'rgba(255,255,255,0.9)', oob: '#9a6b43', light: ['rgba(255,236,200,0.16)', 0.5],
+    ports: [
+      { key: 'ny',        label: 'New York Harbor',  ground: 0.842 },
+      { key: 'nassau',    label: 'Nassau, Bahamas',  ground: 0.75 },
+      { key: 'sanjuan',   label: 'San Juan, Puerto Rico', ground: 0.82 },
+      { key: 'rio',       label: 'Rio de Janeiro',   ground: 0.82 },
+      { key: 'capetown',  label: 'Cape Town',        ground: 0.794 },
+      { key: 'santorini', label: 'Santorini',        ground: 0.8 },
+      { key: 'barcelona', label: 'Barcelona',        ground: 0.833 },
+      { key: 'sydney',    label: 'Sydney',           ground: 0.807 },
+    ] },
   plain:    { label: 'Plain',    src: null, court: '#1d4a5c', paint: '#9a3412', line: 'rgba(241,245,249,0.8)', oob: '#2b3644', light: null },
 };
 const FENCE_Z = 11;
@@ -176,11 +187,14 @@ export default function ShootingBooth({ active = true }) {
   useEffect(() => {
     sceneRef.current = scene;
     const sc = SCENES[scene];
-    if (sc.src && !imgs.current[scene]) {
+    const load = (key, src) => {
+      if (imgs.current[key]) return;
       const im = new Image(); im.decoding = 'async';
-      im.onload = () => { imgs.current[scene] = im; };
-      im.src = `${import.meta.env.BASE_URL}${sc.src}`;
-    }
+      im.onload = () => { imgs.current[key] = im; };
+      im.src = `${import.meta.env.BASE_URL}${src}`;
+    };
+    if (sc.src) load(scene, sc.src);
+    if (sc.ports) sc.ports.forEach((pt) => load(`port:${pt.key}`, `booth/cruise/${pt.key}.jpg`));
   }, [scene]);
   useEffect(() => {
     const s = S.current; s.mode = mode;
@@ -353,13 +367,16 @@ export default function ShootingBooth({ active = true }) {
       const streak = s.made ? prev.streak + 1 : 0;
       return { makes, att: prev.att + 1, streak, best: Math.max(prev.best, streak), last: [...prev.last.slice(-11), { made: s.made, ft }] };
     });
+    s.shotsTaken = (s.shotsTaken || 0) + 1;
     // the ladder: three in a row at this spot earns the next one back
     if (s.mode === 'still') {
       inRowRef.current = s.made ? inRowRef.current + 1 : 0;
       const ladder = LADDER(s.court);
       if (inRowRef.current >= STEP_BACK && spotRef.current < ladder.length - 1) {
         const next = spotRef.current + 1;
-        setTimeout(() => { setFlash({ big: 'STEP BACK', small: `On to ${ladder[next].label}`, good: true, ft: Math.round(ladder[next].d * M_TO_FT), id: Date.now() }); goSpot(next); }, 900);
+        const sc = SCENES[sceneRef.current];
+        const portMsg = sc.ports ? ` · Now arriving: ${sc.ports[next % sc.ports.length].label}` : '';
+        setTimeout(() => { setFlash({ big: 'STEP BACK', small: `On to ${ladder[next].label}${portMsg}`, good: true, ft: Math.round(ladder[next].d * M_TO_FT), id: Date.now() }); goSpot(next); }, 900);
         inRowRef.current = 0;
       }
       setInRow(inRowRef.current);
@@ -440,17 +457,30 @@ export default function ShootingBooth({ active = true }) {
     const grain = ctx.createPattern(nc, 'repeat');
     const sky = Array.from({ length: 26 }, (_, i) => ({ w: rand(0.03, 0.08), h: rand(0.05, 0.2), lit: Math.random() }));
 
+    const portIndex = () => (S.current.mode === 'still' ? spotRef.current : Math.floor((S.current.shotsTaken || 0) / 5));
     const drawScene = () => {
       const s = S.current, rim = s.rim;
-      const sc = SCENES[sceneRef.current], img = imgs.current[sceneRef.current];
+      const sc = SCENES[sceneRef.current];
+      const port = sc.ports ? sc.ports[portIndex() % sc.ports.length] : null;
+      const img = port ? imgs.current[`port:${port.key}`] : imgs.current[sceneRef.current];
+      const ground = port ? port.ground : sc.ground;
       const yGround = P(0, 0, FENCE_Z).y;
       if (img) {
         // scale so the painting's ground line lands on the fence line and the painting still covers the top
-        let ih = yGround / sc.ground, iw = ih * (img.width / img.height);
+        let ih = yGround / ground, iw = ih * (img.width / img.height);
         if (iw < W) { iw = W; ih = iw * (img.height / img.width); }
-        const ix = (W - iw) / 2, iy = yGround - ih * sc.ground;
+        if (sc.deck) { iw *= 1.04; ih *= 1.04; }            // a little spare for the swell
+        const ix = (W - iw) / 2, iy = yGround - ih * ground;
+        ctx.save();
+        if (sc.deck) {
+          // at sea: the horizon rolls and lifts slowly, the deck stays under your feet
+          const roll = 0.007 * Math.sin(s.t * 0.45) + 0.003 * Math.sin(s.t * 1.1 + 1);
+          const heave = 3 * Math.sin(s.t * 0.33);
+          ctx.translate(W / 2, yGround); ctx.rotate(roll); ctx.translate(-W / 2, -yGround + heave);
+        }
         ctx.drawImage(img, ix, iy, iw, ih);
-        if (iy > 0) { ctx.fillStyle = '#0b1020'; ctx.fillRect(0, 0, W, iy + 1); }
+        ctx.restore();
+        if (iy > 0 && !sc.deck) { ctx.fillStyle = '#0b1020'; ctx.fillRect(0, 0, W, iy + 1); }
       } else {
         const g = ctx.createLinearGradient(0, 0, 0, yGround);
         g.addColorStop(0, '#0b1020'); g.addColorStop(0.6, '#2a1b3d'); g.addColorStop(1, '#7c2d12');
@@ -468,6 +498,14 @@ export default function ShootingBooth({ active = true }) {
       const fg = ctx.createLinearGradient(0, yGround, 0, H);
       fg.addColorStop(0, sc.oob); fg.addColorStop(1, shade(sc.oob, 0.82));
       ctx.fillStyle = fg; ctx.fillRect(0, yGround, W, H - yGround);
+      if (sc.deck) {
+        // teak planks running fore and aft
+        ctx.strokeStyle = 'rgba(40,24,10,0.28)'; ctx.lineWidth = 1;
+        for (let px = -12; px <= 12; px += 0.16) {
+          const a = P(px, 0, CAM.z + 0.6), b2 = P(px, 0, FENCE_Z);
+          ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b2.x, b2.y); ctx.stroke();
+        }
+      }
       // soft seam where the painting meets the ground
       const seam = ctx.createLinearGradient(0, yGround - 6, 0, yGround + 10);
       seam.addColorStop(0, 'rgba(0,0,0,0)'); seam.addColorStop(0.45, 'rgba(0,0,0,0.25)'); seam.addColorStop(1, 'rgba(0,0,0,0)');
@@ -700,7 +738,9 @@ export default function ShootingBooth({ active = true }) {
           s.phase === 'dribble' ? (s.dribbles < 2 ? 'One more bounce…' : 'Gather…') :
           s.phase === 'set' ? (LEVELS[levelRef.current].drag ? 'Hold to jump · drag to adjust · let go in the green' : 'Hold to jump · let go in the green') :
           s.phase === 'charge' ? '' : '';
-        setHud({ prompt, dist: Math.round(d * M_TO_FT), angle: Math.round((s.rim.yaw * 180) / Math.PI), power: s.phase === 'charge' ? Math.min(1, s.hold / 1.05) : 0, phase: s.phase, dribbles: s.dribbles, aim: s.aim });
+        const scn = SCENES[sceneRef.current];
+        const portLabel = scn.ports ? scn.ports[portIndex() % scn.ports.length].label : null;
+        setHud({ portLabel, prompt, dist: Math.round(d * M_TO_FT), angle: Math.round((s.rim.yaw * 180) / Math.PI), power: s.phase === 'charge' ? Math.min(1, s.hold / 1.05) : 0, phase: s.phase, dribbles: s.dribbles, aim: s.aim });
       }
       raf = requestAnimationFrame(frame);
     };
@@ -708,6 +748,14 @@ export default function ShootingBooth({ active = true }) {
     return () => { cancelAnimationFrame(raf); ro.disconnect(); };
   }, [active]);
 
+  // announce each new port for a few seconds, then keep it quietly in the distance card
+  const [portShown, setPortShown] = useState(null);
+  useEffect(() => {
+    if (!hud.portLabel) return;
+    setPortShown(hud.portLabel);
+    const id = setTimeout(() => setPortShown(null), 3500);
+    return () => clearTimeout(id);
+  }, [hud.portLabel]);
   useEffect(() => { if (!flash) return; const id = setTimeout(() => setFlash(null), 1400); return () => clearTimeout(id); }, [flash]);
 
   const pct = stats.att ? Math.round((stats.makes / stats.att) * 100) : 0;
@@ -788,6 +836,7 @@ export default function ShootingBooth({ active = true }) {
         <div className="absolute top-3 left-3 bg-slate-950/70 backdrop-blur rounded-xl px-3 py-2 border border-slate-700/60 pointer-events-none">
           <p className="text-[10px] text-slate-400 font-bold tracking-widest">DISTANCE</p>
           <p className="text-xl font-black text-white font-mono leading-none mt-0.5">{hud.dist}<span className="text-xs text-slate-400"> ft</span></p>
+          {hud.portLabel && <p className="text-[10px] text-sky-300 font-bold mt-1">⚓ {hud.portLabel}</p>}
           <p className="text-[10px] text-slate-500 font-mono mt-1">rim turned {Math.abs(hud.angle)}° {hud.angle > 2 ? 'right' : hud.angle < -2 ? 'left' : ''}</p>
         </div>
 
@@ -807,6 +856,12 @@ export default function ShootingBooth({ active = true }) {
         {hud.prompt && (
           <div className="absolute left-0 right-0 bottom-4 text-center pointer-events-none">
             <span className="inline-block bg-slate-950/75 backdrop-blur text-white text-sm font-bold px-4 py-2 rounded-full border border-slate-700/60">{hud.prompt}</span>
+          </div>
+        )}
+
+        {hud.portLabel && portShown === hud.portLabel && (
+          <div className="absolute left-1/2 -translate-x-1/2 top-[74px] pointer-events-none">
+            <span className="whitespace-nowrap bg-white/85 text-slate-900 text-[10px] font-black tracking-widest px-3 py-1 rounded-full shadow">⚓ PORT OF CALL · {hud.portLabel.toUpperCase()}</span>
           </div>
         )}
 
