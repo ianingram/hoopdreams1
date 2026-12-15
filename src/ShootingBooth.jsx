@@ -1384,6 +1384,14 @@ export default function ShootingBooth({ active = true }) {
           .concat([at(fbCorner, C.corner), at(0, C.corner)]);
         clipFill(three, 'rgba(255,255,255,0.05)');
 
+        // a wide white border all the way round: 5 in wide, its inner edge 10 in outside the court's boundary
+        {
+          const GAP = 10 * 0.0254, BW = 5 * 0.0254, LEN = C.length, o0 = GAP, o1 = GAP + BW, WHITE = 'rgba(255,255,255,0.96)';
+          clipFill([at(-o1, -HW - o1), at(-o1, HW + o1), at(-o0, HW + o1), at(-o0, -HW - o1)], WHITE);                       // behind this baseline
+          clipFill([at(LEN + o0, -HW - o1), at(LEN + o0, HW + o1), at(LEN + o1, HW + o1), at(LEN + o1, -HW - o1)], WHITE);   // behind the far baseline
+          clipFill([at(-o1, -HW - o1), at(LEN + o1, -HW - o1), at(LEN + o1, -HW - o0), at(-o1, -HW - o0)], WHITE);           // along the left sideline
+          clipFill([at(-o1, HW + o0), at(LEN + o1, HW + o0), at(LEN + o1, HW + o1), at(-o1, HW + o1)], WHITE);               // along the right sideline
+        }
         // boundary, half-court line, centre circle
         stroke([at(0, -HW), at(0, HW)], LINE, THIN);
         stroke([at(0, -HW), at(HALF, -HW)], LINE, THIN);
