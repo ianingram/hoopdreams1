@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { Target, Volume2, VolumeX, RotateCcw } from 'lucide-react';
+import { MALL, MALL_EAST_SPOT } from './data/mall.js';
 
 // ---------------------------------------------------------------------------
 // SHOOTING BOOTH
@@ -50,6 +51,11 @@ const SCENES = {
       { key: 'barcelona', label: 'Barcelona',        ground: 0.833 },
       { key: 'sydney',    label: 'Sydney',           ground: 0.807 },
     ] },
+  mall:     { label: 'National Mall · Monument', world: MALL, facing: 'west', place: 'The National Mall · the Washington Monument at sunset', sky: 'booth/mall/sky-sunset.jpg', skyBase: 0.86,
+              sun: { az: 292, el: 6 }, haze: [236, 186, 150], gain: 0.78, grass: ['#c9a47e', '#5a7a3a'],
+              court: '#2c5f86', paint: '#a8322a', line: 'rgba(255,255,255,0.92)', oob: '#5d8a3c', light: ['rgba(255,230,180,0.14)', 0.2] },
+  mallEast: { label: 'National Mall · Capitol', world: MALL, facing: 'east', spot: MALL_EAST_SPOT, sun: { az: 250, el: 34 }, place: 'The National Mall · facing the Capitol', sky: 'booth/mall/sky-afternoon.jpg',
+              court: '#2c5f86', paint: '#a8322a', line: 'rgba(255,255,255,0.92)', oob: '#5d8a3c', light: ['rgba(255,230,180,0.14)', 0.8] },
   plain:    { label: 'Plain',    src: null, court: '#1d4a5c', paint: '#9a3412', line: 'rgba(241,245,249,0.8)', oob: '#2b3644', light: null },
 };
 const FENCE_Z = 11;
@@ -108,6 +114,70 @@ const MODES = {
   live: { label: 'Live', note: 'Rim never stops moving' },
 };
 
+// ---- world solids → faces (in E,N,U metres). Built once per register. ----
+const hexRgb = (h) => { const n = parseInt(h.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
+function buildWorld(W) {
+  const faces = [];
+  const quad = (pts, nrm, col, extra = {}) => faces.push({ pts, nrm, rgb: hexRgb(col), ...extra });
+  const add = (a) => {
+    if (a.k === 'box' || a.k === 'frustum') {
+      const bw = a.k === 'box' ? a.w / 2 : a.b / 2, bd = a.k === 'box' ? a.d / 2 : a.b / 2;
+      const tw = a.k === 'box' ? bw : a.t / 2, td = a.k === 'box' ? bd : a.t / 2;
+      const y0 = a.y0, y1 = a.y0 + a.h;
+      const B = [[-bw, -bd], [bw, -bd], [bw, bd], [-bw, bd]], T = [[-tw, -td], [tw, -td], [tw, td], [-tw, td]];
+      for (let i = 0; i < 4; i++) {
+        const j = (i + 1) % 4;
+        const p = [[a.e + B[i][0], a.n + B[i][1], y0], [a.e + B[j][0], a.n + B[j][1], y0], [a.e + T[j][0], a.n + T[j][1], y1], [a.e + T[i][0], a.n + T[i][1], y1]];
+        const mx = (B[i][0] + B[j][0]) / 2, my = (B[i][1] + B[j][1]) / 2, L = Math.hypot(mx, my) || 1;
+        const slope = a.k === 'frustum' ? (bw - tw) / a.h : 0;
+        const nrm = [mx / L, my / L, slope]; const nl = Math.hypot(...nrm); nrm[0] /= nl; nrm[1] /= nl; nrm[2] /= nl;
+        quad(p, nrm, a.col);
+        if (a.bands) {
+          const top = a.bands.top || y1;
+          for (let k = 0; k < a.bands.n; k++) {
+            const f0 = (k + 0.62) / (a.bands.n + 0.2), f1 = f0 + 0.35 / (a.bands.n + 0.2);
+            const lerp = (f) => [B[i][0] + (B[j][0] - B[i][0]) * f, B[i][1] + (B[j][1] - B[i][1]) * f];
+            const q0 = lerp(f0), q1 = lerp(f1), o = 0.06;
+            quad([[a.e + q0[0] + mx / L * o, a.n + q0[1] + my / L * o, y0 + 0.6], [a.e + q1[0] + mx / L * o, a.n + q1[1] + my / L * o, y0 + 0.6],
+                  [a.e + q1[0] + mx / L * o, a.n + q1[1] + my / L * o, top], [a.e + q0[0] + mx / L * o, a.n + q0[1] + my / L * o, top]], nrm, '#000000', { band: a.bands.col, bias: -0.5 });
+          }
+        }
+      }
+      quad(T.map((t) => [a.e + t[0], a.n + t[1], y1]), [0, 0, 1], a.col);
+    } else if (a.k === 'pyramid') {
+      const h = a.b / 2, B = [[-h, -h], [h, -h], [h, h], [-h, h]];
+      for (let i = 0; i < 4; i++) {
+        const j = (i + 1) % 4, mx = (B[i][0] + B[j][0]) / 2, my = (B[i][1] + B[j][1]) / 2, L = Math.hypot(mx, my);
+        const nrm = [mx / L * a.h, my / L * a.h, h]; const nl = Math.hypot(...nrm);
+        quad([[a.e + B[i][0], a.n + B[i][1], a.y0], [a.e + B[j][0], a.n + B[j][1], a.y0], [a.e, a.n, a.y0 + a.h]], nrm.map((v) => v / nl), a.col);
+      }
+    } else if (a.k === 'cyl') {
+      const N = 24;
+      for (let i = 0; i < N; i++) {
+        const t0 = (i / N) * Math.PI * 2, t1 = ((i + 1) / N) * Math.PI * 2, tm = (t0 + t1) / 2;
+        const c0 = [Math.cos(t0) * a.r, Math.sin(t0) * a.r], c1 = [Math.cos(t1) * a.r, Math.sin(t1) * a.r];
+        quad([[a.e + c0[0], a.n + c0[1], a.y0], [a.e + c1[0], a.n + c1[1], a.y0], [a.e + c1[0], a.n + c1[1], a.y0 + a.h], [a.e + c0[0], a.n + c0[1], a.y0 + a.h]],
+          [Math.cos(tm), Math.sin(tm), 0], a.bands && i % 2 ? shadeHex(a.col, 0.82) : a.col);
+      }
+      quad(Array.from({ length: N }, (_, i) => { const t = (i / N) * Math.PI * 2; return [a.e + Math.cos(t) * a.r, a.n + Math.sin(t) * a.r, a.y0 + a.h]; }), [0, 0, 1], a.col);
+    } else if (a.k === 'dome') {
+      const N = 24, R = 6;
+      for (let r = 0; r < R; r++) {
+        const p0 = (r / R) * Math.PI / 2, p1 = ((r + 1) / R) * Math.PI / 2;
+        for (let i = 0; i < N; i++) {
+          const t0 = (i / N) * Math.PI * 2, t1 = ((i + 1) / N) * Math.PI * 2;
+          const pt = (t, ph) => [a.e + Math.cos(t) * Math.cos(ph) * a.r, a.n + Math.sin(t) * Math.cos(ph) * a.r, a.y0 + Math.sin(ph) * a.h];
+          const tm = (t0 + t1) / 2, pm = (p0 + p1) / 2;
+          const nrm = [Math.cos(tm) * Math.cos(pm) / a.r, Math.sin(tm) * Math.cos(pm) / a.r, Math.sin(pm) / a.h]; const nl = Math.hypot(...nrm);
+          quad(r === R - 1 ? [pt(t0, p0), pt(t1, p0), pt(t0, p1)] : [pt(t0, p0), pt(t1, p0), pt(t1, p1), pt(t0, p1)], nrm.map((v) => v / nl), a.col);
+        }
+      }
+    }
+  };
+  W.places.forEach((pl) => { if (pl.parts) pl.parts(pl).forEach(add); });
+  return faces;
+}
+const shadeHex = (hex, k) => { const [r, g, b] = hexRgb(hex); const c = (v) => Math.round(Math.min(255, v * k)).toString(16).padStart(2, '0'); return `#${c(r)}${c(g)}${c(b)}`; };
 const shade = (hex, k) => { const n = parseInt(hex.slice(1), 16); const c = (v) => Math.round(Math.min(255, v * k)).toString(16).padStart(2, '0'); return `#${c(n >> 16)}${c((n >> 8) & 255)}${c(n & 255)}`; };
 const rand = (a, b) => a + Math.random() * (b - a);
 const gauss = () => {
@@ -221,6 +291,7 @@ export default function ShootingBooth({ active = true }) {
       im.src = `${import.meta.env.BASE_URL}${src}`;
     };
     if (sc.src) load(scene, sc.src);
+    if (sc.sky) load(`sky:${sc.sky}`, sc.sky);
     if (sc.ports) sc.ports.forEach((pt) => load(`port:${pt.key}`, `booth/cruise/${pt.key}.jpg`));
   }, [scene]);
   useEffect(() => {
@@ -517,6 +588,115 @@ export default function ShootingBooth({ active = true }) {
     const grain = ctx.createPattern(nc, 'repeat');
     const sky = Array.from({ length: 26 }, (_, i) => ({ w: rand(0.03, 0.08), h: rand(0.05, 0.2), lit: Math.random() }));
 
+    // ---- a real place in 3D, drawn in the booth's own perspective (painter's algorithm, sun-lit, hazed) ----
+    const worldCache = new Map();
+    const drawWorld = (sc, yH) => {
+      const s = S.current, Wd = sc.world;
+      if (!worldCache.has(Wd)) worldCache.set(Wd, buildWorld(Wd));
+      const faces = worldCache.get(Wd);
+      const r0 = s.rim, ny = Math.sin(r0.yaw), nz = Math.cos(r0.yaw), ux = Math.cos(r0.yaw), uz = -Math.sin(r0.yaw);
+      const flip = sc.facing === 'east' ? -1 : 1;
+      // world (east, north, up) → booth space: east runs toward the shooter when facing west
+      const off = sc.spot || { e: 0, n: 0 };
+      const T = (e, n, u) => { const f = (e - off.e) * flip, sd = (n - off.n) * flip; return [r0.x - ny * f + ux * sd, u, r0.z - nz * f + uz * sd]; };
+      const TN = (v) => { const f = v[0] * flip, sd = v[1] * flip; return [-ny * f + ux * sd, v[2], -nz * f + uz * sd]; };
+      const sun = sc.sun || Wd.sun, sunA = (sun.az * Math.PI) / 180, sunE = (sun.el * Math.PI) / 180, gain = sc.gain || 1;
+      const L = [Math.sin(sunA) * Math.cos(sunE), Math.cos(sunA) * Math.cos(sunE), Math.sin(sunE)];
+      const HAZE = sc.haze || [214, 222, 230];
+      const haze = (rgb, d) => { const k = 1 - Math.exp(-d / 2600); return rgb.map((c, i) => Math.round(c + (HAZE[i] - c) * k)); };
+      const NEAR = 0.6;
+
+      // sky
+      const sky = imgs.current[`sky:${sc.sky}`];
+      if (sky) {
+        const base = sc.skyBase || 1;
+        let ih = (yH + 4) / base, iw = ih * (sky.width / sky.height);
+        if (iw < W * 1.6) { iw = W * 1.6; ih = iw * (sky.height / sky.width); }
+        const spare = (iw - W) / 2, pan = Math.max(-1, Math.min(1, r0.yaw / (Math.PI / 2))) * spare * 0.95;
+        ctx.drawImage(sky, (W - iw) / 2 + pan, yH + 4 - ih * base, iw, ih);
+      } else {
+        const g = ctx.createLinearGradient(0, 0, 0, yH);
+        g.addColorStop(0, '#4f7fb8'); g.addColorStop(0.7, '#a9c4dc'); g.addColorStop(1, '#e3e6e2');
+        ctx.fillStyle = g; ctx.fillRect(0, 0, W, yH + 1);
+      }
+      // the grass, fading into haze at the horizon
+      const gg = ctx.createLinearGradient(0, yH, 0, H);
+      gg.addColorStop(0, sc.grass ? sc.grass[0] : '#a9b79a'); gg.addColorStop(0.08, sc.grass ? sc.grass[1] : '#6e9149'); gg.addColorStop(1, sc.oob);
+      ctx.fillStyle = gg; ctx.fillRect(0, yH, W, H - yH);
+
+      // ground pieces (clipped at the near plane)
+      const groundPoly = (pts, fill) => {
+        const cam = pts.map(([e, n]) => T(e, n, 0));
+        const out = [];
+        for (let i = 0; i < cam.length; i++) {
+          const a = cam[i], b = cam[(i + 1) % cam.length];
+          const za = a[2] - CAM.z, zb = b[2] - CAM.z;
+          if (za >= NEAR) out.push(a);
+          if ((za >= NEAR) !== (zb >= NEAR)) { const t = (NEAR - za) / (zb - za); out.push([a[0] + (b[0] - a[0]) * t, 0, CAM.z + NEAR]); }
+        }
+        if (out.length < 3) return;
+        ctx.fillStyle = fill; ctx.beginPath();
+        out.forEach((q, i) => { const pp = P(q[0], 0, q[2]); i ? ctx.lineTo(pp.x, pp.y) : ctx.moveTo(pp.x, pp.y); });
+        ctx.closePath(); ctx.fill();
+      };
+      // mowing stripes down the central panel, the gravel walks, the Reflecting Pool
+      for (let k = -6; k < 6; k++) if (k % 2 === 0) { const n0 = off.n + k * 7; groundPoly([[-3200, n0], [3200, n0], [3200, n0 + 7], [-3200, n0 + 7]], 'rgba(255,255,255,0.05)'); }
+      Wd.walks.forEach((wk) => groundPoly([[-200, wk.n - wk.w / 2], [1500, wk.n - wk.w / 2], [1500, wk.n + wk.w / 2], [-200, wk.n + wk.w / 2]], 'rgba(214,201,170,0.75)'));
+      Wd.places.forEach((pl) => { if (pl.flat) { const f = pl.flat; groundPoly([[pl.e - f.w / 2, pl.n - f.d / 2], [pl.e + f.w / 2, pl.n - f.d / 2], [pl.e + f.w / 2, pl.n + f.d / 2], [pl.e - f.w / 2, pl.n + f.d / 2]], f.col); } });
+
+      // solids and trees, far to near
+      const items = [];
+      for (const f of faces) {
+        const cp = f.pts.map((q) => T(q[0], q[1], q[2]));
+        if (cp.some((q) => q[2] - CAM.z < NEAR)) continue;
+        const c = cp.reduce((a, q) => [a[0] + q[0] / cp.length, a[1] + q[1] / cp.length, a[2] + q[2] / cp.length], [0, 0, 0]);
+        const nn = TN(f.nrm);
+        if (nn[0] * c[0] + nn[1] * (c[1] - CAM.y) + nn[2] * (c[2] - CAM.z) >= 0) continue;   // facing away
+        const d = Math.hypot(c[0], c[1] - CAM.y, c[2] - CAM.z);
+        items.push({ d: d + (f.bias || 0), f, cp });
+      }
+      for (const t of Wd.elms) {
+        const b = T(t.e, t.n, 0);
+        if (b[2] - CAM.z < 2) continue;
+        const sx = P(b[0], 0, b[2]).x; if (sx < -W || sx > 2 * W) continue;
+        items.push({ d: Math.hypot(b[0], b[2] - CAM.z), tree: t, b });
+      }
+      items.sort((a, b) => b.d - a.d);
+      for (const it of items) {
+        if (it.f) {
+          const f = it.f;
+          ctx.beginPath(); it.cp.forEach((q, i) => { const pp = P(q[0], q[1], q[2]); i ? ctx.lineTo(pp.x, pp.y) : ctx.moveTo(pp.x, pp.y); }); ctx.closePath();
+          if (f.band) { ctx.fillStyle = f.band; ctx.fill(); continue; }
+          const lam = Math.max(0, f.nrm[0] * L[0] + f.nrm[1] * L[1] + f.nrm[2] * L[2]);
+          const k = (0.58 + 0.5 * lam) * gain;
+          const c = haze(f.rgb.map((v) => Math.min(255, v * k)), it.d);
+          ctx.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`; ctx.fill();
+          ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = 0.6; ctx.stroke();   // seal hairline gaps
+        } else {
+          // an American elm: a vase of limbs from a short trunk, opening into a broad, arching crown
+          const t = it.tree, b = it.b, sd = t.seed;
+          const base = P(b[0], 0, b[2]), k = base.s;
+          const fork = P(b[0], t.h * 0.32, b[2]);
+          const dark = haze([46 + sd * 10, 70 + sd * 14, 36], it.d), mid = haze([78, 108, 52], it.d), lite = haze([128, 156, 84], it.d), bark = haze([66, 58, 50], it.d);
+          ctx.strokeStyle = `rgb(${bark.join(',')})`; ctx.lineCap = 'round';
+          ctx.lineWidth = Math.max(1, k * 0.7); ctx.beginPath(); ctx.moveTo(base.x, base.y); ctx.lineTo(fork.x, fork.y); ctx.stroke();
+          ctx.lineWidth = Math.max(0.7, k * 0.35);
+          for (const dx of [-0.55, -0.2, 0.22, 0.6]) {           // the limbs fanning up into the crown
+            const tip = P(b[0] + dx * t.r * 0.9, t.h * 0.7, b[2]);
+            ctx.beginPath(); ctx.moveTo(fork.x, fork.y); ctx.quadraticCurveTo(fork.x + (tip.x - fork.x) * 0.3, (fork.y + tip.y) / 2, tip.x, tip.y); ctx.stroke();
+          }
+          // the crown: clumps wider at the top than the bottom, dark beneath, lit on top toward the sun
+          const blobs = [[0, 0.78, 1.0, 0.36], [-0.62, 0.72, 0.62, 0.26], [0.64, 0.74, 0.6, 0.25], [-0.32, 0.9, 0.6, 0.22], [0.34, 0.9, 0.62, 0.22], [0, 0.62, 0.55, 0.2]];
+          ctx.fillStyle = `rgb(${dark.join(',')})`;
+          for (const [bx, by, br, bv] of blobs) { const c = P(b[0] + bx * t.r, t.h * by, b[2]); ctx.beginPath(); ctx.ellipse(c.x, c.y, k * t.r * br, k * t.h * bv, 0, 0, Math.PI * 2); ctx.fill(); }
+          ctx.fillStyle = `rgb(${mid.join(',')})`;
+          for (const [bx, by, br, bv] of blobs) { const c = P(b[0] + bx * t.r - t.r * 0.08, t.h * (by + 0.05), b[2]); ctx.beginPath(); ctx.ellipse(c.x, c.y, k * t.r * br * 0.72, k * t.h * bv * 0.62, 0, 0, Math.PI * 2); ctx.fill(); }
+          ctx.fillStyle = `rgb(${lite.join(',')})`;
+          for (const [bx, by, br, bv] of blobs.slice(0, 5)) { const c = P(b[0] + bx * t.r - t.r * 0.18, t.h * (by + 0.1), b[2]); ctx.beginPath(); ctx.ellipse(c.x, c.y, k * t.r * br * 0.36, k * t.h * bv * 0.3, 0, 0, Math.PI * 2); ctx.fill(); }
+        }
+      }
+    };
+
     const portIndex = () => (S.current.mode === 'still' ? spotRef.current : Math.floor((S.current.shotsTaken || 0) / 5));
     const drawScene = () => {
       const s = S.current, rim = s.rim;
@@ -524,7 +704,10 @@ export default function ShootingBooth({ active = true }) {
       const port = sc.ports ? sc.ports[portIndex() % sc.ports.length] : null;
       const img = port ? imgs.current[`port:${port.key}`] : imgs.current[sceneRef.current];
       const ground = port ? port.ground : sc.ground;
-      const yGround = P(0, 0, FENCE_Z).y;
+      const yGround = sc.world ? P(0, 0, 6000).y : P(0, 0, FENCE_Z).y;
+      if (sc.world) {
+        drawWorld(sc, yGround);
+      } else {
       if (img) {
         // scale so the painting's ground line lands on the fence line and the painting still covers the top
         let ih = yGround / ground, iw = ih * (img.width / img.height);
@@ -574,6 +757,7 @@ export default function ShootingBooth({ active = true }) {
       const seam = ctx.createLinearGradient(0, yGround - 6, 0, yGround + 10);
       seam.addColorStop(0, 'rgba(0,0,0,0)'); seam.addColorStop(0.45, 'rgba(0,0,0,0.25)'); seam.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = seam; ctx.fillRect(0, yGround - 6, W, 16);
+      }
       // the court, laid out from the rim to the chosen standard so the lines move and turn with it
       {
         const r0 = s.rim, C = s.court;
@@ -865,8 +1049,8 @@ export default function ShootingBooth({ active = true }) {
           s.phase === 'set' ? (LEVELS[levelRef.current].drag ? 'Hold to jump · drag to adjust · let go in the green' : 'Hold to jump · let go in the green') :
           s.phase === 'charge' ? '' : '';
         const scn = SCENES[sceneRef.current];
-        const portLabel = scn.ports ? scn.ports[portIndex() % scn.ports.length].label : null;
-        setHud({ portLabel, prompt, dist: Math.round(d * M_TO_FT), angle: Math.round((s.rim.yaw * 180) / Math.PI), power: s.phase === 'charge' ? Math.min(1, s.hold / 1.05) : 0, phase: s.phase, dribbles: s.dribbles, aim: s.aim });
+        const portLabel = scn.ports ? scn.ports[portIndex() % scn.ports.length].label : (scn.place || null);
+        setHud({ portLabel, isPort: !!scn.ports, prompt, dist: Math.round(d * M_TO_FT), angle: Math.round((s.rim.yaw * 180) / Math.PI), power: s.phase === 'charge' ? Math.min(1, s.hold / 1.05) : 0, phase: s.phase, dribbles: s.dribbles, aim: s.aim });
       }
       raf = requestAnimationFrame(frame);
     };
@@ -991,7 +1175,7 @@ export default function ShootingBooth({ active = true }) {
         <div className="absolute top-3 left-3 bg-slate-950/70 backdrop-blur rounded-xl px-3 py-2 border border-slate-700/60 pointer-events-none">
           <p className="text-[10px] text-slate-400 font-bold tracking-widest">DISTANCE</p>
           <p className="text-xl font-black text-white font-mono leading-none mt-0.5">{hud.dist}<span className="text-xs text-slate-400"> ft</span></p>
-          {hud.portLabel && <p className="text-[10px] text-sky-300 font-bold mt-1">⚓ {hud.portLabel}</p>}
+          {hud.portLabel && <p className="text-[10px] text-sky-300 font-bold mt-1 max-w-[150px] truncate">{hud.isPort ? '⚓' : '🏛'} {hud.portLabel}</p>}
           <p className="text-[10px] text-slate-500 font-mono mt-1">rim turned {Math.abs(hud.angle)}° {hud.angle > 2 ? 'right' : hud.angle < -2 ? 'left' : ''}</p>
         </div>
 
@@ -1016,7 +1200,7 @@ export default function ShootingBooth({ active = true }) {
 
         {hud.portLabel && portShown === hud.portLabel && (
           <div className="absolute left-1/2 -translate-x-1/2 top-[74px] pointer-events-none">
-            <span className="whitespace-nowrap bg-white/85 text-slate-900 text-[10px] font-black tracking-widest px-3 py-1 rounded-full shadow">⚓ PORT OF CALL · {hud.portLabel.toUpperCase()}</span>
+            <span className="whitespace-nowrap bg-white/85 text-slate-900 text-[10px] font-black tracking-widest px-3 py-1 rounded-full shadow">{hud.isPort ? '⚓ PORT OF CALL · ' : '🏛 '}{hud.portLabel.toUpperCase()}</span>
           </div>
         )}
 
@@ -1041,6 +1225,16 @@ export default function ShootingBooth({ active = true }) {
         </div>
         <button onClick={() => setStats({ makes: 0, att: 0, streak: 0, best: 0, last: [] })} className="p-2 rounded-lg text-slate-500 hover:text-white hover:bg-slate-800" aria-label="Reset stats"><RotateCcw size={16} /></button>
       </div>
+
+      {SCENES[scene].world && (
+        <details className="bg-slate-900 border border-slate-800 rounded-2xl p-4 text-xs text-slate-400">
+          <summary className="cursor-pointer font-bold text-slate-200">🏛 How this place was built · sources</summary>
+          <p className="mt-2 leading-relaxed">{SCENES[scene].world.notes}</p>
+          <ul className="mt-2 space-y-1">
+            {SCENES[scene].world.sources.map(([t, u]) => <li key={u}><a href={u} target="_blank" rel="noreferrer" className="text-sky-400 hover:underline">{t}</a></li>)}
+          </ul>
+        </details>
+      )}
 
       <p className="text-xs text-slate-500 leading-relaxed">
         Dribble twice in an even rhythm and go straight up: a smooth rhythm widens the green window, a hitch shrinks it. Let go at the top of your jump. Early floats high and short, late goes flat and long. A turned rim brings the glass into play.
