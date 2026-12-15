@@ -33,6 +33,15 @@ const COURTS = {
   hs:   { label: 'High School', rimFromBase: ft(5, 3), ftFromBase: ft(19), laneW: ft(12), ftR: ft(6), arc: ft(19, 9), corner: ft(19, 9), cornerLen: ft(5, 3), ra: 0, hashes: [ft(7), ft(8), ft(11), ft(14)], width: ft(50), length: ft(84), cc: ft(6) },
   fiba: { label: 'FIBA', rimFromBase: 1.575, ftFromBase: 5.8, laneW: 4.9, ftR: 1.8, arc: 6.75, corner: 6.6, cornerLen: 2.99, ra: 1.25, hashes: [1.75, 1.85, 2.70, 3.55], width: 15, length: 28, cc: 1.8 },
 };
+// Painted backdrops (Gemini, Ashcan School manner). ground = where the painting's ground line sits, as a fraction from the top.
+// court / paint / line / oob = surface colours picked to sit inside each painting; light = warm pool colour and where it comes from.
+const SCENES = {
+  harlem:   { label: 'Harlem',   src: 'booth/harlem.jpg',   ground: 0.766, court: '#2f5a4c', paint: '#9c3d22', line: 'rgba(246,236,214,0.88)', oob: '#5b4a3e', light: ['rgba(255,170,90,0.22)', 0.15] },
+  village:  { label: 'Village',  src: 'booth/village.jpg',  ground: 0.80, court: '#3d5566', paint: '#8a4a2c', line: 'rgba(244,238,220,0.85)', oob: '#5c5a55', light: ['rgba(255,214,150,0.18)', 0.5] },
+  brooklyn: { label: 'Brooklyn', src: 'booth/brooklyn.jpg', ground: 0.678, court: '#24465e', paint: '#7d3427', line: 'rgba(238,236,246,0.82)', oob: '#3b3d4d', light: ['rgba(255,150,120,0.16)', 0.8] },
+  plain:    { label: 'Plain',    src: null, court: '#1d4a5c', paint: '#9a3412', line: 'rgba(241,245,249,0.8)', oob: '#2b3644', light: null },
+};
+const FENCE_Z = 11;
 const homeFor = (c) => ({ x: 0, z: RELEASE.z + (c.ftFromBase - c.rimFromBase), yaw: 0 });
 const HOME = homeFor(COURTS.nba);
 
@@ -47,6 +56,7 @@ const MODES = {
   live: { label: 'Live', note: 'Rim never stops moving' },
 };
 
+const shade = (hex, k) => { const n = parseInt(hex.slice(1), 16); const c = (v) => Math.round(Math.min(255, v * k)).toString(16).padStart(2, '0'); return `#${c(n >> 16)}${c((n >> 8) & 255)}${c(n & 255)}`; };
 const rand = (a, b) => a + Math.random() * (b - a);
 const gauss = () => {
   let u = 0, v = 0;
@@ -101,6 +111,9 @@ export default function ShootingBooth({ active = true }) {
 
   const [mode, setMode] = useState('still');
   const [court, setCourt] = useState('nba');
+  const [scene, setScene] = useState('harlem');
+  const sceneRef = useRef('harlem');
+  const imgs = useRef({});
   const [muted, setMuted] = useState(false);
   const [hud, setHud] = useState({ prompt: 'Tap to dribble', dist: 0, angle: 0, power: 0, phase: 'ready', dribbles: 0 });
   const [stats, setStats] = useState({ makes: 0, att: 0, streak: 0, best: 0, last: [] });
@@ -127,6 +140,15 @@ export default function ShootingBooth({ active = true }) {
   }
 
   useEffect(() => { window.__hdBooth = S.current; }, []);
+  useEffect(() => {
+    sceneRef.current = scene;
+    const sc = SCENES[scene];
+    if (sc.src && !imgs.current[scene]) {
+      const im = new Image(); im.decoding = 'async';
+      im.onload = () => { imgs.current[scene] = im; };
+      im.src = `${import.meta.env.BASE_URL}${sc.src}`;
+    }
+  }, [scene]);
   useEffect(() => {
     const s = S.current; s.mode = mode;
     s.court = COURTS[court];
@@ -346,33 +368,45 @@ export default function ShootingBooth({ active = true }) {
     };
 
     // static skyline (seeded once)
+    const nc = document.createElement('canvas'); nc.width = nc.height = 96;
+    { const nx = nc.getContext('2d'), id = nx.createImageData(96, 96);
+      for (let i = 0; i < id.data.length; i += 4) { const v = Math.random() * 255; id.data[i] = id.data[i + 1] = id.data[i + 2] = v; id.data[i + 3] = 255; }
+      nx.putImageData(id, 0, 0); }
+    const grain = ctx.createPattern(nc, 'repeat');
     const sky = Array.from({ length: 26 }, (_, i) => ({ w: rand(0.03, 0.08), h: rand(0.05, 0.2), lit: Math.random() }));
 
     const drawScene = () => {
       const s = S.current, rim = s.rim;
-      // sky
-      const g = ctx.createLinearGradient(0, 0, 0, H * 0.55);
-      g.addColorStop(0, '#0b1020'); g.addColorStop(0.6, '#2a1b3d'); g.addColorStop(1, '#7c2d12');
-      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-      // skyline
-      let x = -10;
-      const base = P(0, 0, 40).y;
-      sky.forEach((b) => {
-        const bw = b.w * W, bh = b.h * H;
-        ctx.fillStyle = '#0f172a'; ctx.fillRect(x, base - bh, bw + 1, bh + 2);
-        ctx.fillStyle = 'rgba(251,191,36,0.35)';
-        for (let wy = base - bh + 6; wy < base - 6; wy += 9) for (let wx = x + 4; wx < x + bw - 4; wx += 8) if ((wx * 7 + wy * 13 + b.lit * 100) % 5 < 1.2) ctx.fillRect(wx, wy, 3, 4);
-        x += bw;
-      });
-      // court
-      const far = P(0, 0, 40).y;
-      const fg = ctx.createLinearGradient(0, far, 0, H);
-      fg.addColorStop(0, '#1e293b'); fg.addColorStop(1, '#334155');
-      ctx.fillStyle = fg; ctx.fillRect(0, far, W, H - far);
-      // fence posts
-      ctx.strokeStyle = 'rgba(148,163,184,0.18)'; ctx.lineWidth = 1;
-      for (let fx = -14; fx <= 14; fx += 1.2) { const a = P(fx, 0, 14), b2 = P(fx, 3.6, 14); ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b2.x, b2.y); ctx.stroke(); }
-      const ft = P(-14, 3.6, 14), ft2 = P(14, 3.6, 14); ctx.beginPath(); ctx.moveTo(ft.x, ft.y); ctx.lineTo(ft2.x, ft2.y); ctx.stroke();
+      const sc = SCENES[sceneRef.current], img = imgs.current[sceneRef.current];
+      const yGround = P(0, 0, FENCE_Z).y;
+      if (img) {
+        // scale so the painting's ground line lands on the fence line and the painting still covers the top
+        let ih = yGround / sc.ground, iw = ih * (img.width / img.height);
+        if (iw < W) { iw = W; ih = iw * (img.height / img.width); }
+        const ix = (W - iw) / 2, iy = yGround - ih * sc.ground;
+        ctx.drawImage(img, ix, iy, iw, ih);
+        if (iy > 0) { ctx.fillStyle = '#0b1020'; ctx.fillRect(0, 0, W, iy + 1); }
+      } else {
+        const g = ctx.createLinearGradient(0, 0, 0, yGround);
+        g.addColorStop(0, '#0b1020'); g.addColorStop(0.6, '#2a1b3d'); g.addColorStop(1, '#7c2d12');
+        ctx.fillStyle = g; ctx.fillRect(0, 0, W, yGround);
+        let x = -10;
+        sky.forEach((b) => {
+          const bw = b.w * W, bh = b.h * H;
+          ctx.fillStyle = '#0f172a'; ctx.fillRect(x, yGround - bh, bw + 1, bh + 2);
+          ctx.fillStyle = 'rgba(251,191,36,0.35)';
+          for (let wy = yGround - bh + 6; wy < yGround - 6; wy += 9) for (let wx = x + 4; wx < x + bw - 4; wx += 8) if ((wx * 7 + wy * 13 + b.lit * 100) % 5 < 1.2) ctx.fillRect(wx, wy, 3, 4);
+          x += bw;
+        });
+      }
+      // ground in front of the fence (out of bounds)
+      const fg = ctx.createLinearGradient(0, yGround, 0, H);
+      fg.addColorStop(0, sc.oob); fg.addColorStop(1, shade(sc.oob, 0.82));
+      ctx.fillStyle = fg; ctx.fillRect(0, yGround, W, H - yGround);
+      // soft seam where the painting meets the ground
+      const seam = ctx.createLinearGradient(0, yGround - 6, 0, yGround + 10);
+      seam.addColorStop(0, 'rgba(0,0,0,0)'); seam.addColorStop(0.45, 'rgba(0,0,0,0.25)'); seam.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = seam; ctx.fillRect(0, yGround - 6, W, 16);
       // the court, laid out from the rim to the chosen standard so the lines move and turn with it
       {
         const r0 = s.rim, C = s.court;
@@ -406,11 +440,11 @@ export default function ShootingBooth({ active = true }) {
         };
         const circ = (fb0, r, t0, t1, n = 48) => Array.from({ length: n + 1 }, (_, i) => { const t = t0 + (t1 - t0) * (i / n); return at(fb0 + Math.cos(t) * r, Math.sin(t) * r); });
         const HW = C.width / 2, HALF = C.length / 2, LW = C.laneW / 2;
-        const LINE = 'rgba(241,245,249,0.8)', THIN = 2;
+        const LINE = sc.line, THIN = 2;
 
         // playing surface and paint
-        clipFill([at(0, -HW), at(HALF, -HW), at(HALF, HW), at(0, HW)], '#1d4a5c');
-        clipFill([at(0, -LW), at(C.ftFromBase, -LW), at(C.ftFromBase, LW), at(0, LW)], '#9a3412');
+        clipFill([at(0, -HW), at(HALF, -HW), at(HALF, HW), at(0, HW)], sc.court);
+        clipFill([at(0, -LW), at(C.ftFromBase, -LW), at(C.ftFromBase, LW), at(0, LW)], sc.paint);
         // inside the 3-point line, a touch lighter
         const a3 = Math.asin(Math.min(1, C.corner / C.arc));
         const fbCorner = C.rimFromBase + Math.cos(a3) * C.arc;
@@ -444,6 +478,17 @@ export default function ShootingBooth({ active = true }) {
         // three-point line
         stroke(three, LINE, THIN);
       }
+      // painterly finish on the ground: a pool of evening light and a fine grain
+      if (sc.light) {
+        const [col, lx] = sc.light;
+        const lg = ctx.createRadialGradient(W * lx, yGround, 10, W * lx, yGround + H * 0.25, H * 0.75);
+        lg.addColorStop(0, col); lg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = lg; ctx.fillRect(0, yGround, W, H - yGround);
+      }
+      if (grain) { ctx.save(); ctx.globalAlpha = 0.09; ctx.fillStyle = grain; ctx.fillRect(0, yGround, W, H - yGround); ctx.restore(); }
+      const vg = ctx.createLinearGradient(0, H * 0.75, 0, H);
+      vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,0.3)');
+      ctx.fillStyle = vg; ctx.fillRect(0, H * 0.75, W, H * 0.25);
 
       // hoop
       const { n, B, U } = boardFrame(rim);
@@ -597,6 +642,15 @@ export default function ShootingBooth({ active = true }) {
         <div className="flex gap-1 flex-wrap">
           {Object.entries(COURTS).map(([k, c]) => (
             <button key={k} onClick={() => setCourt(k)} className={`px-3 py-1.5 rounded-lg font-bold border transition-colors ${court === k ? 'bg-slate-100 text-slate-900 border-slate-100' : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-slate-200'}`}>{c.label}</button>
+          ))}
+        </div>
+      </div>
+
+      <div className="flex items-center gap-2 text-xs -mt-1">
+        <span className="text-slate-500 font-bold tracking-widest">SCENE</span>
+        <div className="flex gap-1 flex-wrap">
+          {Object.entries(SCENES).map(([k, c]) => (
+            <button key={k} onClick={() => setScene(k)} className={`px-3 py-1.5 rounded-lg font-bold border transition-colors ${scene === k ? 'bg-orange-500 text-white border-orange-500' : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-slate-200'}`}>{c.label}</button>
           ))}
         </div>
       </div>
