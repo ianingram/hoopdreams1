@@ -42,16 +42,39 @@ const SCENES = {
   plain:    { label: 'Plain',    src: null, court: '#1d4a5c', paint: '#9a3412', line: 'rgba(241,245,249,0.8)', oob: '#2b3644', light: null },
 };
 const FENCE_Z = 11;
-const homeFor = (c) => ({ x: 0, z: RELEASE.z + (c.ftFromBase - c.rimFromBase), yaw: 0 });
-const HOME = homeFor(COURTS.nba);
+// The ladder: start under the rim and earn your way back. Distances are release-to-rim-centre in metres.
+const LADDER = (c) => [
+  { label: '5 ft', d: ft(5) },
+  { label: '8 ft', d: ft(8) },
+  { label: '10 ft', d: ft(10) },
+  { label: '12 ft', d: ft(12) },
+  { label: 'Free throw', d: c.ftFromBase - c.rimFromBase },
+  { label: '17 ft', d: ft(17) },
+  { label: '20 ft', d: ft(20) },
+  { label: 'Three', d: c.arc + 0.15 },
+];
+const STEP_BACK = 3; // makes in a row to earn the next spot
+const homeFor = (c, i = 0) => ({ x: 0, z: RELEASE.z + LADDER(c)[i].d, yaw: 0 });
+const HOME = homeFor(COURTS.nba, 0);
 
-const speedFor = (d, h = RIM_Y - RELEASE.y) =>
-  Math.sqrt((G * d * d) / (2 * Math.cos(LAUNCH) ** 2 * (d * Math.tan(LAUNCH) - h)));
+const speedFor = (d, h = RIM_Y - RELEASE.y, ang = LAUNCH) =>
+  Math.sqrt((G * d * d) / (2 * Math.cos(ang) ** 2 * (d * Math.tan(ang) - h)));
+
+// The jump: the ball rises for JUMP_T seconds to the top, then comes down. Release at the top for a true shot.
+// e = release timing, -1 (as you leave the floor) … 0 (the top) … +1 (landing). band = half-width of the green window in e.
+// At the window's edge the shot is 1.2% too soft or too hard, which is about the room a ball has to go in.
+const JUMP_T = 0.5;
+const LEVELS = {
+  rookie: { label: 'Rookie', band: 0.42, jit: 0.15, drag: false, note: 'Wide window, auto-aim' },
+  hooper: { label: 'Hooper', band: 0.22, jit: 0.45, drag: true, note: 'Like a good high-school shooter' },
+  pro:    { label: 'Pro',    band: 0.11, jit: 0.7,  drag: true, note: 'Tight window, no help' },
+};
+const EMPTY_STATS = { makes: 0, att: 0, streak: 0, best: 0, last: [] };
 const V_MIN = speedFor(2.5);
 const V_MAX = speedFor(10);
 
 const MODES = {
-  still: { label: 'Still', note: 'Square rim at the free-throw line' },
+  still: { label: 'Still', note: 'Start at 5 ft, earn your way back' },
   drift: { label: 'Drift', note: 'Rim moves between shots' },
   live: { label: 'Live', note: 'Rim never stops moving' },
 };
@@ -112,11 +135,21 @@ export default function ShootingBooth({ active = true }) {
   const [mode, setMode] = useState('still');
   const [court, setCourt] = useState('nba');
   const [scene, setScene] = useState('harlem');
+  const [spot, setSpot] = useState(0);
+  const spotRef = useRef(0);
+  const [inRow, setInRow] = useState(0);
+  const inRowRef = useRef(0);
+  const goSpot = (i) => { const n = Math.max(0, Math.min(LADDER(COURTS[court]).length - 1, i)); spotRef.current = n; setSpot(n); inRowRef.current = 0; setInRow(0); };
   const sceneRef = useRef('harlem');
   const imgs = useRef({});
   const [muted, setMuted] = useState(false);
   const [hud, setHud] = useState({ prompt: 'Tap to dribble', dist: 0, angle: 0, power: 0, phase: 'ready', dribbles: 0 });
-  const [stats, setStats] = useState({ makes: 0, att: 0, streak: 0, best: 0, last: [] });
+  const [level, setLevel] = useState('rookie');
+  const levelRef = useRef('rookie');
+  useEffect(() => { levelRef.current = level; }, [level]);
+  const [statsAll, setStatsAll] = useState({});
+  const stats = statsAll[level] || EMPTY_STATS;
+  const setStats = (fn) => setStatsAll(p => { const k = levelRef.current; return { ...p, [k]: typeof fn === 'function' ? fn(p[k] || EMPTY_STATS) : fn }; });
   const [flash, setFlash] = useState(null);
 
   if (!audioRef.current) audioRef.current = makeAudio();
@@ -139,7 +172,7 @@ export default function ShootingBooth({ active = true }) {
     };
   }
 
-  useEffect(() => { window.__hdBooth = S.current; }, []);
+  useEffect(() => { window.__hdBooth = S.current; window.__hdShoot = (msHeld, rhythm = true) => { const st = S.current; st.rhythm = rhythm; st.pressT = now() - msHeld / 1000; st.phase = 'charge'; shoot(); }; }, []);
   useEffect(() => {
     sceneRef.current = scene;
     const sc = SCENES[scene];
@@ -152,8 +185,8 @@ export default function ShootingBooth({ active = true }) {
   useEffect(() => {
     const s = S.current; s.mode = mode;
     s.court = COURTS[court];
-    if (mode === 'still') { s.from = { ...s.rim }; s.to = homeFor(s.court); s.glide = 0; }
-  }, [mode, court]);
+    if (mode === 'still') { s.from = { ...s.rim }; s.to = homeFor(s.court, spot); s.glide = 0; }
+  }, [mode, court, spot]);
   useEffect(() => { soundOn.current = !muted; }, [muted]);
 
   // ---------- rim motion ----------
@@ -197,15 +230,25 @@ export default function ShootingBooth({ active = true }) {
 
   // ---------- physics ----------
   const shoot = () => {
-    const s = S.current;
-    const power = Math.min(1, (now() - s.pressT) / 1.05);
-    const rhythmJit = s.rhythm ? 1 : 2.6;
-    const aimDeg = s.aim + gauss() * 0.55 * rhythmJit;
-    const v = V_MIN + (V_MAX - V_MIN) * Math.min(1, Math.max(0, power + gauss() * 0.008 * rhythmJit));
-    const yaw = (aimDeg * Math.PI) / 180;
-    const vh = v * Math.cos(LAUNCH);
-    Object.assign(s.ball, { x: RELEASE.x, y: RELEASE.y, z: RELEASE.z, vx: vh * Math.sin(yaw), vy: v * Math.sin(LAUNCH), vz: vh * Math.cos(yaw) });
-    Object.assign(s, { phase: 'flight', trail: [], touched: false, banked: false, made: false, crossed: null, floorHits: 0, flightT: 0, shotRim: { ...s.rim } });
+    const s = S.current, L = LEVELS[levelRef.current];
+    const t = Math.min(2 * JUMP_T, now() - s.pressT);
+    const e = Math.max(-1, Math.min(1, (t - JUMP_T) / JUMP_T));
+    const band = L.band * (s.rhythm ? 1.15 : 0.7);
+    // where the rim will be: Rookie leads a moving rim, the others shoot where it is
+    let tx = s.rim.x, tz = s.rim.z;
+    if (s.mode === 'live' && levelRef.current === 'rookie') {
+      const tf = 1.0, a0 = liveRim(s.t), a1 = liveRim(s.t + tf);
+      tx += a1.x - a0.x; tz += a1.z - a0.z;
+    }
+    const dx = tx - RELEASE.x, dz = tz - RELEASE.z, d = Math.hypot(dx, dz);
+    // a shooter's arc: the ball enters the rim at about 45°, so close shots go up higher (tan a = 1 + 2h/d)
+    const base = Math.atan(1 + (2 * (RIM_Y - RELEASE.y)) / d);
+    const ang = base - (4 * e * Math.PI) / 180;            // early = higher arc, late = flatter
+    const v = speedFor(d, RIM_Y - RELEASE.y, ang) * (1 + (0.012 * e) / band + gauss() * 0.0015);
+    const yawDeg = (Math.atan2(dx, dz) * 180) / Math.PI + (L.drag ? s.aim : 0) + gauss() * L.jit * (s.rhythm ? 1 : 1.6);
+    const yaw = (yawDeg * Math.PI) / 180, vh = v * Math.cos(ang);
+    Object.assign(s.ball, { x: RELEASE.x, y: RELEASE.y, z: RELEASE.z, vx: vh * Math.sin(yaw), vy: v * Math.sin(ang), vz: vh * Math.cos(yaw) });
+    Object.assign(s, { phase: 'flight', trail: [], touched: false, banked: false, made: false, crossed: null, floorHits: 0, flightT: 0, shotRim: { ...s.rim }, e, band, showBarT: 0 });
   };
 
   const stepBall = (dt) => {
@@ -268,17 +311,22 @@ export default function ShootingBooth({ active = true }) {
     s.flightT += dt;
   };
 
+  const timing = () => {
+    const s = S.current, ms = Math.round(Math.abs(s.e) * JUMP_T * 1000);
+    if (Math.abs(s.e) <= s.band) return Math.abs(s.e) < s.band * 0.35 ? 'Perfect release' : 'Good release';
+    return s.e < 0 ? `Early ${ms} ms · high arc, wait for the top` : `Late ${ms} ms · flat, let go at the top`;
+  };
   const coach = () => {
     const s = S.current, r = s.shotRim || s.rim;
     if (s.made) {
-      if (s.banked) return { big: 'BANK!', small: 'Off the glass', good: true };
-      if (!s.touched) return { big: 'SWISH', small: 'Nothing but net', good: true };
-      return { big: 'BUCKET', small: 'Friendly roll', good: true };
+      if (s.banked) return { big: 'BANK!', small: `Off the glass · ${timing()}`, good: true };
+      if (!s.touched) return { big: 'SWISH', small: timing(), good: true };
+      return { big: 'BUCKET', small: `Friendly roll · ${timing()}`, good: true };
     }
     if (!s.crossed) {
       // never came down through rim height: either way short (under) or blocked
       const b = s.ball;
-      return { big: b.z < r.z ? 'SHORT' : 'LONG', small: b.z < r.z ? 'Add legs: hold a little longer' : 'Ease off the hold', good: false };
+      return { big: b.z < r.z ? 'SHORT' : 'LONG', small: timing(), good: false };
     }
     // split the miss into long/short and left/right relative to the shot line
     const dir = { x: r.x - RELEASE.x, z: r.z - RELEASE.z };
@@ -290,7 +338,7 @@ export default function ShootingBooth({ active = true }) {
     if (Math.abs(longBy) > 0.08) parts.push(`${longBy > 0 ? 'Long' : 'Short'} ${inch(longBy)}″`);
     if (Math.abs(rightBy) > 0.08) parts.push(`${rightBy > 0 ? 'Right' : 'Left'} ${inch(rightBy)}″`);
     const big = s.touched ? 'IN AND OUT' : (parts[0] || 'CLOSE').split(' ')[0].toUpperCase();
-    return { big, small: parts.join(' · ') || 'Rimmed out', good: false };
+    return { big, small: [timing(), parts.join(' · ') || 'rimmed out'].join(' · '), good: false };
   };
 
   const finishShot = () => {
@@ -305,6 +353,17 @@ export default function ShootingBooth({ active = true }) {
       const streak = s.made ? prev.streak + 1 : 0;
       return { makes, att: prev.att + 1, streak, best: Math.max(prev.best, streak), last: [...prev.last.slice(-11), { made: s.made, ft }] };
     });
+    // the ladder: three in a row at this spot earns the next one back
+    if (s.mode === 'still') {
+      inRowRef.current = s.made ? inRowRef.current + 1 : 0;
+      const ladder = LADDER(s.court);
+      if (inRowRef.current >= STEP_BACK && spotRef.current < ladder.length - 1) {
+        const next = spotRef.current + 1;
+        setTimeout(() => { setFlash({ big: 'STEP BACK', small: `On to ${ladder[next].label}`, good: true, ft: Math.round(ladder[next].d * M_TO_FT), id: Date.now() }); goSpot(next); }, 900);
+        inRowRef.current = 0;
+      }
+      setInRow(inRowRef.current);
+    }
     s.phase = 'result'; s.resultT = 0;
   };
 
@@ -321,6 +380,7 @@ export default function ShootingBooth({ active = true }) {
     audioRef.current.unlock();
     if (s.phase === 'ready' || s.phase === 'dribble') {
       if (s.phase === 'dribble' && s.dribT < 0.22) return; // let the bounce land
+      if (s.dribbles >= 2) return;                          // two bounces, then the shot
       s.tapTimes.push(now());
       s.dribbles += 1; s.phase = 'dribble'; s.dribT = 0;
       return;
@@ -338,7 +398,8 @@ export default function ShootingBooth({ active = true }) {
     const s = S.current;
     if (s.phase !== 'charge') return;
     const w = canvasRef.current?.clientWidth || 400;
-    s.aim = Math.max(-14, Math.min(14, ((e.clientX - s.dragX0) / w) * 36));
+    if (!LEVELS[levelRef.current].drag) return;
+    s.aim = Math.max(-6, Math.min(6, ((e.clientX - s.dragX0) / w) * 18));
   }, []);
 
   const onUp = useCallback(() => {
@@ -355,7 +416,11 @@ export default function ShootingBooth({ active = true }) {
 
     const resize = () => {
       dpr = Math.min(2, window.devicePixelRatio || 1);
-      W = wrap.clientWidth; H = Math.round(Math.min(W * 1.35, window.innerHeight * 0.62));
+      W = wrap.clientWidth;
+      // fit the court between the controls and the bottom tab bar (none on desktop)
+      const navH = window.innerWidth < 768 ? 92 : 24;
+      const room = window.innerHeight - wrap.getBoundingClientRect().top - navH;
+      H = Math.round(Math.min(W * 1.35, Math.max(340, room)));
       cv.width = W * dpr; cv.height = H * dpr; cv.style.height = H + 'px';
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
@@ -577,10 +642,12 @@ export default function ShootingBooth({ active = true }) {
         const k = Math.min(1, s.setT / 0.25);
         s.ball.x = DRIBBLE.x + (RELEASE.x - DRIBBLE.x) * k;
         s.ball.z = DRIBBLE.z + (RELEASE.z - DRIBBLE.z) * k;
-        const rise = s.phase === 'charge' ? Math.min(1, s.hold / 1.05) * 0.25 : 0;
-        s.ball.y = 1.0 + (RELEASE.y - 1.0 - 0.25) * k + rise;
         if (s.phase === 'charge') s.hold = now() - s.pressT;
+        const rise = s.phase === 'charge' ? Math.sin(Math.PI * Math.min(1, s.hold / (2 * JUMP_T))) * 0.3 : 0;
+        s.ball.y = 1.0 + (RELEASE.y - 1.0 - 0.25) * k + rise;
+        if (s.phase === 'charge' && s.hold >= 2 * JUMP_T) shoot();   // landed without letting go
       } else if (s.phase === 'flight') {
+        s.showBarT += dt;
         for (let i = 0; i < 6; i++) stepBall(dt / 6);
         s.trail.push({ x: s.ball.x, y: s.ball.y, z: s.ball.z }); if (s.trail.length > 120) s.trail.shift();
         if (s.flightT > 3.2 || s.floorHits >= 2 || s.ball.z > s.rim.z + 4 || s.ball.z < -2) finishShot();
@@ -592,9 +659,37 @@ export default function ShootingBooth({ active = true }) {
 
       ctx.clearRect(0, 0, W, H);
       const hoop = drawScene();
-      drawAim();
+      if (LEVELS[levelRef.current].drag && Math.abs(S.current.aim) > 0.3) drawAim();
       const behind = S.current.ball.z > S.current.rim.z;
       if (behind) { drawBall(); hoop.drawFront(); } else { hoop.drawFront(); drawBall(); }
+
+      // the release bar: a cursor rides the jump; the green window is the top
+      {
+        const st = S.current, L = LEVELS[levelRef.current];
+        const show = st.phase === 'set' || st.phase === 'charge' || (st.phase === 'flight' && st.showBarT < 1.2) || (st.phase === 'result' && st.resultT < 0.4);
+        if (show) {
+          const bw = Math.min(W * 0.7, 340), bh = 14, bx = (W - bw) / 2, by = H - 78;
+          const band = st.phase === 'charge' || st.phase === 'set' ? L.band * (st.phase === 'charge' ? (st.rhythm ? 1.15 : 0.7) : 1) : st.band;
+          ctx.fillStyle = 'rgba(2,6,23,0.7)'; ctx.beginPath(); ctx.roundRect(bx - 6, by - 6, bw + 12, bh + 12, 10); ctx.fill();
+          const tg = ctx.createLinearGradient(bx, 0, bx + bw, 0);
+          tg.addColorStop(0, '#475569'); tg.addColorStop(0.5, '#94a3b8'); tg.addColorStop(1, '#475569');
+          ctx.fillStyle = tg; ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, 7); ctx.fill();
+          const g0 = bx + bw * (0.5 - band / 2), g1 = bx + bw * (0.5 + band / 2);
+          ctx.fillStyle = '#22c55e'; ctx.fillRect(g0, by, g1 - g0, bh);
+          ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.fillRect(bx + bw / 2 - 1, by - 3, 2, bh + 6);
+          let c = null;
+          if (st.phase === 'charge') c = Math.min(1, st.hold / (2 * JUMP_T));
+          else if (st.phase === 'flight' || st.phase === 'result') c = (st.e + 1) / 2;
+          if (c !== null) {
+            const cx2 = bx + bw * c;
+            ctx.fillStyle = '#fff'; ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2;
+            ctx.beginPath(); ctx.moveTo(cx2, by - 4); ctx.lineTo(cx2 - 7, by - 13); ctx.lineTo(cx2 + 7, by - 13); ctx.closePath(); ctx.fill(); ctx.stroke();
+            ctx.fillRect(cx2 - 1.5, by - 2, 3, bh + 4);
+          }
+          ctx.fillStyle = 'rgba(226,232,240,0.75)'; ctx.font = '700 9px ui-sans-serif,system-ui'; ctx.textAlign = 'center';
+          ctx.fillText('JUMP', bx + 16, by + bh + 14); ctx.fillText('TOP', bx + bw / 2, by + bh + 14); ctx.fillText('LAND', bx + bw - 16, by + bh + 14); ctx.textAlign = 'left';
+        }
+      }
 
       hudT += dt;
       if (hudT > 0.08) {
@@ -603,8 +698,8 @@ export default function ShootingBooth({ active = true }) {
         const prompt =
           s.phase === 'ready' ? 'Tap to dribble · 2 bounces' :
           s.phase === 'dribble' ? (s.dribbles < 2 ? 'One more bounce…' : 'Gather…') :
-          s.phase === 'set' ? 'Hold to rise · drag to aim · let go to shoot' :
-          s.phase === 'charge' ? 'Let go at the top…' : '';
+          s.phase === 'set' ? (LEVELS[levelRef.current].drag ? 'Hold to jump · drag to adjust · let go in the green' : 'Hold to jump · let go in the green') :
+          s.phase === 'charge' ? '' : '';
         setHud({ prompt, dist: Math.round(d * M_TO_FT), angle: Math.round((s.rim.yaw * 180) / Math.PI), power: s.phase === 'charge' ? Math.min(1, s.hold / 1.05) : 0, phase: s.phase, dribbles: s.dribbles, aim: s.aim });
       }
       raf = requestAnimationFrame(frame);
@@ -618,11 +713,11 @@ export default function ShootingBooth({ active = true }) {
   const pct = stats.att ? Math.round((stats.makes / stats.att) * 100) : 0;
 
   return (
-    <div className="p-4 md:p-8 max-w-3xl mx-auto space-y-4 animate-in fade-in duration-500">
+    <div className="p-3 md:p-8 max-w-3xl mx-auto space-y-3 animate-in fade-in duration-500">
       <div className="flex items-end justify-between gap-3">
         <div>
           <h2 className="text-2xl font-black italic text-white flex items-center gap-2"><Target className="text-orange-500" /> SHOOTING BOOTH</h2>
-          <p className="text-slate-400 text-xs mt-1">Two dribbles, rise, release. Start at the line, then let the rim move.</p>
+          <p className="text-slate-400 text-xs mt-1">Two dribbles, rise, release. Start close, step back as you make them.</p>
         </div>
         <button onClick={() => setMuted(m => !m)} className="p-2.5 rounded-xl bg-slate-800 border border-slate-700 text-slate-300 hover:text-white" aria-label={muted ? 'Sound on' : 'Sound off'}>
           {muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
@@ -637,22 +732,47 @@ export default function ShootingBooth({ active = true }) {
         ))}
       </div>
 
-      <div className="flex items-center gap-2 text-xs">
-        <span className="text-slate-500 font-bold tracking-widest">COURT</span>
-        <div className="flex gap-1 flex-wrap">
-          {Object.entries(COURTS).map(([k, c]) => (
-            <button key={k} onClick={() => setCourt(k)} className={`px-3 py-1.5 rounded-lg font-bold border transition-colors ${court === k ? 'bg-slate-100 text-slate-900 border-slate-100' : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-slate-200'}`}>{c.label}</button>
-          ))}
-        </div>
-      </div>
+      {mode === 'still' && (() => {
+        const ladder = LADDER(COURTS[court]);
+        return (
+          <div className="bg-slate-900 border border-slate-800 rounded-xl px-2 py-2">
+            <div className="flex items-center gap-2">
+              <button onClick={() => goSpot(spot - 1)} disabled={spot === 0} className="w-8 h-8 rounded-lg bg-slate-800 text-white font-black disabled:opacity-30" aria-label="Move in">‹</button>
+              <div className="flex-1 flex items-center justify-center gap-2 min-w-0">
+                <span className="text-[10px] text-slate-500 font-bold tracking-widest">SPOT {spot + 1}/{ladder.length}</span>
+                <span className="text-white font-black">{ladder[spot].label}</span>
+                <span className="flex gap-1 ml-1" title={`${STEP_BACK} in a row to step back`}>
+                  {Array.from({ length: STEP_BACK }, (_, i) => <span key={i} className={`w-2 h-2 rounded-full ${inRow > i ? 'bg-green-400' : 'bg-slate-700'}`} />)}
+                </span>
+              </div>
+              <button onClick={() => goSpot(spot + 1)} disabled={spot === ladder.length - 1} className="w-8 h-8 rounded-lg bg-slate-800 text-white font-black disabled:opacity-30" aria-label="Move back">›</button>
+            </div>
+            <div className="flex gap-1 mt-1.5 px-1">
+              {ladder.map((l, i) => <span key={i} className={`flex-1 h-1 rounded-full ${i < spot ? 'bg-green-500' : i === spot ? 'bg-orange-500' : 'bg-slate-800'}`} />)}
+            </div>
+          </div>
+        );
+      })()}
 
-      <div className="flex items-center gap-2 text-xs -mt-1">
-        <span className="text-slate-500 font-bold tracking-widest">SCENE</span>
-        <div className="flex gap-1 flex-wrap">
-          {Object.entries(SCENES).map(([k, c]) => (
-            <button key={k} onClick={() => setScene(k)} className={`px-3 py-1.5 rounded-lg font-bold border transition-colors ${scene === k ? 'bg-orange-500 text-white border-orange-500' : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-slate-200'}`}>{c.label}</button>
-          ))}
-        </div>
+      <div className="grid grid-cols-3 gap-2">
+        <label className="block">
+          <span className="block text-[9px] text-slate-500 font-bold tracking-widest mb-1">LEVEL</span>
+          <select value={level} onChange={(e) => setLevel(e.target.value)} className="w-full bg-slate-900 border border-slate-800 text-white text-xs font-bold rounded-lg px-2 py-2 focus:outline-none focus:border-orange-500">
+            {Object.entries(LEVELS).map(([k, l]) => <option key={k} value={k}>{l.label}</option>)}
+          </select>
+        </label>
+        <label className="block">
+          <span className="block text-[9px] text-slate-500 font-bold tracking-widest mb-1">COURT</span>
+          <select value={court} onChange={(e) => setCourt(e.target.value)} className="w-full bg-slate-900 border border-slate-800 text-white text-xs font-bold rounded-lg px-2 py-2 focus:outline-none focus:border-orange-500">
+            {Object.entries(COURTS).map(([k, c]) => <option key={k} value={k}>{c.label}</option>)}
+          </select>
+        </label>
+        <label className="block">
+          <span className="block text-[9px] text-slate-500 font-bold tracking-widest mb-1">SCENE</span>
+          <select value={scene} onChange={(e) => setScene(e.target.value)} className="w-full bg-slate-900 border border-slate-800 text-white text-xs font-bold rounded-lg px-2 py-2 focus:outline-none focus:border-orange-500">
+            {Object.entries(SCENES).map(([k, c]) => <option key={k} value={k}>{c.label}</option>)}
+          </select>
+        </label>
       </div>
 
       <div ref={wrapRef} className="relative rounded-2xl overflow-hidden border border-slate-800 shadow-2xl select-none touch-none bg-slate-950">
@@ -677,11 +797,6 @@ export default function ShootingBooth({ active = true }) {
           <p className="text-[10px] text-orange-400 font-mono mt-1">{pct}% · streak {stats.streak}</p>
         </div>
 
-        {hud.phase === 'charge' && (
-          <div className="absolute right-3 bottom-16 w-3 h-36 bg-slate-900/80 rounded-full border border-slate-700 overflow-hidden pointer-events-none">
-            <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-orange-600 to-yellow-300" style={{ height: `${hud.power * 100}%` }} />
-          </div>
-        )}
 
         {(hud.phase === 'ready' || hud.phase === 'dribble') && (
           <div className="absolute left-1/2 -translate-x-1/2 bottom-16 flex gap-2 pointer-events-none">
@@ -718,7 +833,7 @@ export default function ShootingBooth({ active = true }) {
       </div>
 
       <p className="text-xs text-slate-500 leading-relaxed">
-        Dribble twice in rhythm and go straight into your shot: out-of-rhythm shots wobble more. The longer you hold, the higher you rise and the farther it goes. A turned rim brings the glass into play.
+        Dribble twice in an even rhythm and go straight up: a smooth rhythm widens the green window, a hitch shrinks it. Let go at the top of your jump. Early floats high and short, late goes flat and long. A turned rim brings the glass into play.
       </p>
     </div>
   );
