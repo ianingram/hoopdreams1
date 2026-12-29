@@ -33,9 +33,9 @@ export const CAGES = {
     n: [-0.588, 0, -0.809], aimBox: { w: 3.4, h: [1.1, 3.5] }, tip: 'Serve at a ring. The top two score 3.',
   },
   baseball: {
-    name: 'Pitching', key: '5', verb: 'Pitch', ball: { r: 0.037, color: 0xf5f2ea }, start: [-9.797, 1.75, 3.183],
-    lip: [-17.11, 0.145, 5.69], elev: 1.5, floor: [5, 5], width: [64, 64], restitution: 0.3, lane: true,
-    targets: [{ kind: 'zone', c: [-21.113, 1.2, 6.86], w: 0.43, h: 0.62, pts: 2 }],
+    name: 'Pitching', key: '5', verb: 'Pitch', ball: { r: 0.037, color: 0xf5f2ea }, start: [-12.696, 1.75, 4.125],
+    lip: [-20.009, 0.145, 6.632], elev: 1.5, floor: [5, 5], width: [64, 64], restitution: 0.3, lane: true,
+    targets: [{ kind: 'zone', c: [-24.012, 1.2, 7.802], w: 0.43, h: 0.62, pts: 2 }],
     n: [-0.951, 0, 0.309], aimBox: { w: 1.6, h: [0.5, 2.0] }, tip: 'Paint the strike zone at the end of the lane.',
   },
 };

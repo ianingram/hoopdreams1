@@ -20,7 +20,7 @@ const V3 = a => new THREE.Vector3(...a);
 for (const k of ORDER) prepare(CAGES[k]);
 
 /* ==== the slab: a round pad 10 ft past every cage, plus the strip under the pitching lane */
-const SLAB_R = 18.42, STRIP = { a: [-11.4127, -3.7082], b: [-24.503, -7.9615], w: 10.7 };
+const SLAB_R = 18.42, STRIP = { a: [-14.3117, -4.6502], b: [-27.402, -8.9035], w: 10.7 };
 function concreteTexture() {
   const c = document.createElement('canvas'); c.width = c.height = 1024; const g = c.getContext('2d');
   g.fillStyle = '#cfcbc3'; g.fillRect(0, 0, 1024, 1024);

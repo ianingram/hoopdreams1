@@ -7,8 +7,8 @@ const TAU = Math.PI * 2;
 function canvasTex(w, h, draw, repeat) { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; if (repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(...repeat); } return t; }
 let seed = 11; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-const clearOfStrip = (x, z, pad = 4) => { // keep things off the pitching strip (from (-11.4, 3.7) to (-24.5, 8.0), 10.7 m wide)
-  const ax = -11.41, az = 3.71, bx = -24.5, bz = 7.96, dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz;
+const clearOfStrip = (x, z, pad = 4) => { // keep things off the pitching strip (from (-14.3, 4.7) to (-27.4, 8.9), 10.7 m wide)
+  const ax = -14.31, az = 4.65, bx = -27.4, bz = 8.9, dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz;
   const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / L2)), px = ax + dx * t, pz = az + dz * t; return Math.hypot(x - px, z - pz) > 5.35 + pad; };
 
 function skyDome(top, bottom, glow) {
@@ -25,7 +25,7 @@ function park(ctx) {
   ctx.ground(0x6f9a55, canvasTex(512, 512, (q, w, h) => { q.fillStyle = '#6f9a55'; q.fillRect(0, 0, w, h); for (let i = 0; i < 9000; i++) { q.fillStyle = `rgba(${40 + rnd() * 60},${90 + rnd() * 60},${30 + rnd() * 40},.5)`; q.fillRect(rnd() * w, rnd() * h, 2, 3); } }, [120, 120]));
   // paths: a ring walk round the slab and two paths off it
   const path = new THREE.MeshStandardMaterial({ color: 0xcdbf9f, roughness: 1 });
-  const walk = new THREE.Mesh(new THREE.RingGeometry(24, 27, 128), path); walk.rotation.x = -Math.PI / 2; walk.position.y = 0.006; walk.receiveShadow = true; g.add(walk);
+  const walk = new THREE.Mesh(new THREE.RingGeometry(24, 27, 128), path); walk.rotation.x = -Math.PI / 2; walk.position.y = 0.003;   // under the pitching strip, which crosses it walk.receiveShadow = true; g.add(walk);
   for (const a of [0.6, 3.9]) { const p = new THREE.Mesh(new THREE.PlaneGeometry(3, 80), path); p.rotation.set(-Math.PI / 2, 0, a); p.position.set(Math.sin(a) * 66, 0.005, Math.cos(a) * 66); p.receiveShadow = true; g.add(p); }
   // trees, benches, lamp posts
   const trunk = new THREE.MeshStandardMaterial({ color: 0x5b4330, roughness: 1 }), leaf = new THREE.MeshStandardMaterial({ color: 0x3f6b35, roughness: 1 }), leaf2 = new THREE.MeshStandardMaterial({ color: 0x55803f, roughness: 1 });
@@ -161,7 +161,7 @@ function ship(ctx) {
 function city(ctx) {
   const g = ctx.group; ctx.sky(0x060b1f, 0x1c2a58, 0x5b3d7a); ctx.light({ hemi: 0.55, hemiSky: 0x7a9cff, hemiGround: 0x1a1030, sun: 0.9, sunColor: 0xa9c4ff, sunPos: [30, 50, -20], fog: [0x1a2148, 120, 700], exposure: 1.1 });
   ctx.ground(null);   // no ground: the slab stands on a platform over the city
-  const PR = 28;
+  const PR = 31;
   const plat = new THREE.Mesh(new THREE.CylinderGeometry(PR, PR * 0.7, 6, 96), new THREE.MeshStandardMaterial({ color: 0x2a3348, roughness: 0.5, metalness: 0.4 })); plat.position.y = -3.02; plat.receiveShadow = true; g.add(plat);
   const deck = new THREE.Mesh(new THREE.CircleGeometry(PR, 96), new THREE.MeshStandardMaterial({ color: 0x2c3550, roughness: 0.35, metalness: 0.5 })); deck.rotation.x = -Math.PI / 2; deck.position.y = 0.004; deck.receiveShadow = true; g.add(deck);
   const glow = new THREE.MeshBasicMaterial({ color: 0x4fe0ff });
