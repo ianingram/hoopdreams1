@@ -13,6 +13,7 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 
 import { CAGES, ORDER } from './cages.js';
 import { prepare, shotFor, simulate, IN, G } from './sim.js';
+import { makeAthletes, stepAthlete, startMotion } from './athletes.js';
 const BALLS = 10;
 const V3 = a => new THREE.Vector3(...a);
 for (const k of ORDER) prepare(CAGES[k]);
@@ -125,7 +126,7 @@ export async function start(host, ui) {
   cam.position.set(...hubPos()); ctl.target.set(0, 0.5, 1);
 
   // the ring itself, from the model
-  const buf = await (await fetch('ring.glb')).arrayBuffer();
+  const [buf, pbuf] = await Promise.all([fetch('ring.glb').then(r => r.arrayBuffer()), fetch('player.glb').then(r => r.ok ? r.arrayBuffer() : null).catch(() => null)]);
   const loader = new GLTFLoader(); loader.setMeshoptDecoder(MeshoptDecoder);
   const gl = await loader.parseAsync(buf, '');
   const colliders = [];
@@ -134,6 +135,12 @@ export async function start(host, ui) {
     if (/__ball$/.test(o.name)) o.visible = false;        // the model's balls; the game throws its own
   });
   scene.add(gl.scene);
+  // the players: the real body at each cage; the model's grey figures stay only if it cannot load
+  let athletes = null;
+  if (pbuf) try {
+    const pg = await loader.parseAsync(pbuf, ''); athletes = makeAthletes(scene, pg, CAGES, ORDER);
+    gl.scene.traverse(o => { if (o.isMesh && /__(player|racket)$/.test(o.name)) o.visible = false; });
+  } catch (e) { console.warn('[game] players did not load', e); athletes = null; }
 
   // the ball in play
   const ballMesh = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), new THREE.MeshStandardMaterial({ roughness: 0.6 }));
@@ -202,14 +209,19 @@ export async function start(host, ui) {
     const c = CAGES[game.cage], b = game.ball; if (!b || b.state !== 'ready' || !game.aim) return;
     const lv = levelOf(game.profile.xp), wobble = game.noWobble ? 0 : Math.max(0.03, 0.09 - lv * 0.006);
     const aim = game.aim.clone().addScaledVector(c.s, (Math.random() - 0.5) * 2 * wobble).add(new THREE.Vector3(0, (Math.random() - 0.5) * 2 * wobble, 0));
-    const from = c.releaseV.clone(), sim = simulate(c, from, shotFor(c, from, aim, power, SWEET));
-    b.sim = sim; b.t = -0.14; b.ev = 0; b.result = sim.result; b.state = 'flying'; game.shots++; mark.visible = false; ui.shot(game);
+    const go = from => { from = from ? from.clone() : c.releaseV.clone(); if (c.lane === undefined && !c.rim && !from) from = c.releaseV.clone();
+      const sim = simulate(c, from, shotFor(c, from, aim, power, SWEET)); b.sim = sim; b.t = 0; b.ev = 0; b.result = sim.result; b.state = 'flying'; };
+    game.shots++; mark.visible = false; ui.shot(game);
+    const ath = athletes && athletes[game.cage];
+    if (ath) { b.state = 'winding'; startMotion(ath, p => go(game.cage === 'soccer' ? V3(c.start) : p)); }
+    else { go(null); b.t = -0.14; }
   }
 
   /* ---- playing the shot back, then the cage bringing the ball home */
   const floorAt = (c, depth) => { const t = THREE.MathUtils.clamp(depth / c.cageDepth, 0, 1); return (c.floor[0] + (c.floor[1] - c.floor[0]) * t) * IN; };
   function stepBall(dt) {
     const c = CAGES[game.cage], b = game.ball; if (!b) return;
+    if (b.state === 'winding') return;           // the player's motion carries the ball until release
     if (b.state === 'flying') {
       b.t += dt; const P = b.sim.path;
       if (b.t < 0) { const k = 1 + b.t / 0.14; ballMesh.position.lerpVectors(V3(c.start), c.releaseV, k); return; }      // the gather
@@ -225,7 +237,7 @@ export async function start(host, ui) {
       // down to the cage floor, roll to the lip, then back to the hands, the way the cage brings it back
       const r = b.ret; r.t += dt; const T = c.lane ? 2.4 : 1.8, u = Math.min(1, r.t / T);
       const lipP = c.lipV.clone().addScaledVector(c.f, c.lane ? -0.3 : 0.15); lipP.y = (c.lane ? 0.15 : c.lipV.y) + c.ball.r;
-      const st = V3(c.start); let p;
+      const ath = athletes && athletes[game.cage]; const st = ath && ath.readyBall ? ath.readyBall.clone() : V3(c.start); let p;
       if (u < 0.7) { const k = u / 0.7, e = k * k * (3 - 2 * k); p = r.from.clone().lerp(lipP, e); const rel = p.clone().sub(c.lipV), fy = Math.max(0, floorAt(c, rel.dot(c.f))) + c.ball.r; p.y = Math.max(fy, r.from.y + (fy - r.from.y) * Math.min(1, k * 4)); }
       else { const k = (u - 0.7) / 0.3; p = lipP.clone().lerp(st, k); p.y += Math.sin(k * Math.PI) * 0.35; }
       b.p = p; ballMesh.position.copy(p); ballMesh.rotation.x -= dt * 8; ballMesh.rotation.z = 0;
@@ -259,13 +271,19 @@ export async function start(host, ui) {
   const tops = {}; for (const k of ORDER) tops[k] = V3(CAGES[k].start).setY(2.6);
 
   /* ---- loop */
-  let last = performance.now();
+  let last = performance.now(), frameNo = 0;
   addEventListener('resize', () => { renderer.setSize(host.clientWidth, host.clientHeight); cam.aspect = host.clientWidth / host.clientHeight; cam.updateProjectionMatrix(); });
   renderer.setAnimationLoop(() => {
     const now = performance.now(), dt = Math.min(0.05, (now - last) / 1000); last = now;
     if (camT < 1) { camT = Math.min(1, camT + dt / camDur); const e = camT * camT * (3 - 2 * camT); cam.position.lerpVectors(camFrom.p, camTo.p, e); ctl.target.lerpVectors(camFrom.t, camTo.t, e); cam.lookAt(ctl.target); }
     else if (game.mode === 'hub') ctl.update(); else cam.lookAt(ctl.target);
     if (game.charging) { game.chargeT += dt; const ph = (game.chargeT / 1.1) % 2; game.charge = ph < 1 ? ph : 2 - ph; ui.meter(game.charge, SWEET); }
+    if (athletes && !game.freeze) for (const k of ORDER) { const a = athletes[k], mine = game.mode === 'cage' && game.cage === k;
+      if (!mine && game.mode === 'cage' && (frameNo + ORDER.indexOf(k)) % 3) continue;           // the others idle at a third of the rate
+      const holding = mine && game.ball && (game.ball.state === 'ready' || game.ball.state === 'winding');
+      const bp = stepAthlete(a, mine ? dt : dt * (game.mode === 'cage' ? 3 : 1), holding);
+      if (mine && game.ball && holding && (bp || k === 'soccer')) { const p = bp || V3(CAGES[k].start); ballMesh.position.copy(p); game.ball.p = p.clone(); if (game.ball.state === 'ready') a.readyBall = p.clone(); } }
+    frameNo++;
     if (game.mode === 'cage') stepBall(dt);
     if (game.mode === 'hub') ui.labels(k => { const q = tops[k].clone().project(cam); return q.z > 1 ? null : [(q.x + 1) / 2 * host.clientWidth, (1 - q.y) / 2 * host.clientHeight]; });
     renderer.render(scene, cam);
@@ -273,6 +291,17 @@ export async function start(host, ui) {
 
   return { enterCage, leaveCage, setVenue, CAGES, ORDER, VENUES, levelOf, xpFor, BALLS, SWEET, game,
     replay() { enterCage(game.cage); }, saveProfile,
+    poseAt(k, tm) { const a = athletes[k]; game.freeze = true; startMotion(a, () => {}); a.motion.t = Math.max(0, tm - 0.001); if (k === 'basketball') { a.idle.stop(); a.jump.play(); a.jump.time = 0.36 + tm; a.jump.weight = 1; }
+      const bp = stepAthlete(a, 0.001, true); if (bp) { ballMesh.visible = true; ballMesh.position.copy(bp); } return !!bp; },
+    look(pos, at) { camT = 1; ctl.enabled = false; cam.position.set(...pos); ctl.target.set(...at); cam.lookAt(ctl.target); },
+    athletes: () => athletes,
+    simTest(k, i, power) {            // where the ball leaves his hand, and what that shot does, without playing it
+      const c = CAGES[k], a = athletes && athletes[k]; let from = c.releaseV.clone();
+      if (a && k !== 'soccer') { const M = { basketball: 0.619, football: 0.559, tennis: 0.919, baseball: 0.859 }[k]; this.poseAt(k, M); if (a.releasePoint) from = a.releasePoint.clone(); }
+      if (k === 'soccer') from = V3(c.start); game.freeze = false;
+      const t = c.targets[i], aim = t.c ? V3(t.c) : c.goalC.clone(), r = simulate(c, from, shotFor(c, from, aim, power, SWEET));
+      return { from: from.toArray().map(x => +x.toFixed(2)), pts: r.result ? r.result.pts : 0, end: r.end };
+    },
     testShot(i, power) { const c = CAGES[game.cage]; const t = c.targets[i]; game.aim = t.c ? V3(t.c) : c.goalC.clone(); launch(power); } };
 }
 window.HoopDreamsGame = { start };
