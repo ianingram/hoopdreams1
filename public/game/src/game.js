@@ -14,6 +14,7 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { CAGES, ORDER } from './cages.js';
 import { prepare, shotFor, simulate, IN, G } from './sim.js';
 import { makeAthletes, stepAthlete, startMotion } from './athletes.js';
+import { VENUES, VENUE_ORDER, skyDome } from './venues.js';
 const BALLS = 10;
 const V3 = a => new THREE.Vector3(...a);
 for (const k of ORDER) prepare(CAGES[k]);
@@ -43,30 +44,6 @@ function slab() {
   m2.position.y = 0.011; m2.receiveShadow = true; grp.add(m2);
   const edge = new THREE.Mesh(new THREE.CylinderGeometry(SLAB_R, SLAB_R, 0.12, 160, 1, true), new THREE.MeshStandardMaterial({ color: 0xa9a49b, roughness: 0.9 }));
   edge.position.y = -0.048; grp.add(edge); return grp;
-}
-
-/* ==== venues: the ring is the same everywhere; the setting around it changes */
-const VENUES = {
-  park: { name: 'City park', sky: [0x8fb9e0, 0xd9e8f2], ground: 0x6f9a55, sun: 2.4, hemi: 1.35, fog: [60, 260], trees: true },
-  dusk: { name: 'Park at dusk', sky: [0x2c3d6b, 0xe7a46b], ground: 0x4c6b42, sun: 1.2, hemi: 0.8, fog: [50, 220], trees: true, lights: true, locked: 300 },
-};
-function skyDome(top, bottom) {
-  const g = new THREE.SphereGeometry(400, 32, 16), m = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false,
-    uniforms: { a: { value: new THREE.Color(top) }, b: { value: new THREE.Color(bottom) } },
-    vertexShader: 'varying float h; void main(){ h = normalize(position).y; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }',
-    fragmentShader: 'uniform vec3 a; uniform vec3 b; varying float h; void main(){ gl_FragColor = vec4(mix(b, a, pow(clamp(h,0.,1.),0.6)), 1.); }' });
-  const s = new THREE.Mesh(g, m); s.renderOrder = -1; return s;
-}
-function trees(scene) {             // a ring of simple park trees well outside the slab
-  const trunk = new THREE.MeshStandardMaterial({ color: 0x5b4330, roughness: 1 }), leaf = new THREE.MeshStandardMaterial({ color: 0x3f6b35, roughness: 1 });
-  const tg = new THREE.CylinderGeometry(0.25, 0.35, 3, 8), lg = new THREE.IcosahedronGeometry(2.6, 1);
-  let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  for (let i = 0; i < 70; i++) {
-    const a = rnd() * Math.PI * 2, r = 34 + rnd() * 60, x = Math.cos(a) * r, z = Math.sin(a) * r;
-    if (Math.hypot(x + 18, z - 5.9) < 14) continue;    // keep clear of the pitching strip
-    const s = 0.8 + rnd() * 0.8, t = new THREE.Mesh(tg, trunk); t.position.set(x, 1.5 * s, z); t.scale.setScalar(s); t.castShadow = true; scene.add(t);
-    const l = new THREE.Mesh(lg, leaf); l.position.set(x, 4.2 * s, z); l.scale.set(s, s * (0.9 + rnd() * 0.4), s); l.castShadow = true; scene.add(l);
-  }
 }
 
 /* ==== sound: short, procedural, quiet */
@@ -112,17 +89,38 @@ export async function start(host, ui) {
   scene.add(slab());
   const groundMat = new THREE.MeshStandardMaterial({ color: 0x6f9a55, roughness: 1 });
   const ground = new THREE.Mesh(new THREE.CircleGeometry(390, 64), groundMat); ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
-  let sky = null;
+  const groundRect = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), groundMat); groundRect.rotation.x = -Math.PI / 2; groundRect.receiveShadow = true; groundRect.visible = false; scene.add(groundRect);
+  /* ---- venues: each builds its own group round the slab and sets the sky, light and ground */
+  let sky = null, venueGroup = null, venueUpdates = [], venueCam = null;
+  const unlocked = k => /[?&]all=1/.test(location.search) || levelOf(game.profile.xp) >= VENUES[k].level;
   function setVenue(k) {
-    const v = VENUES[k] || VENUES.park; if (sky) scene.remove(sky); sky = skyDome(v.sky[0], v.sky[1]); scene.add(sky);
-    groundMat.color.set(v.ground); sun.intensity = v.sun; hemi.intensity = v.hemi; scene.fog = new THREE.Fog(v.sky[1], v.fog[0], v.fog[1]);
+    if (!VENUES[k] || !unlocked(k)) k = 'park';
+    if (venueGroup) { scene.remove(venueGroup); venueGroup.traverse(o => { o.geometry && o.geometry.dispose(); }); }
+    venueGroup = new THREE.Group(); scene.add(venueGroup); venueUpdates = []; venueCam = null;
+    const ctx = {
+      group: venueGroup,
+      sky(top, bottom, glow) { if (sky) scene.remove(sky); sky = skyDome(top, bottom, glow); scene.add(sky); },
+      light(o) { hemi.intensity = o.hemi; hemi.color.set(o.hemiSky || 0xffffff); hemi.groundColor.set(o.hemiGround || 0x8f8a80);
+        sun.intensity = o.sun; sun.color.set(o.sunColor || 0xffffff); sun.position.set(...(o.sunPos || [-22, 40, 26]));
+        scene.fog = o.fog ? new THREE.Fog(o.fog[0], o.fog[1], o.fog[2]) : null; renderer.toneMappingExposure = o.exposure || 1; },
+      ground(color, map, rough = 1, rect) {
+        ground.visible = !!(color !== null && !rect); groundRect.visible = !!(color !== null && rect);
+        if (color === null) return; groundMat.color.set(map ? 0xffffff : color); groundMat.map = map || null; groundMat.roughness = rough; groundMat.needsUpdate = true;
+        if (rect) groundRect.scale.set(rect.w, rect.l, 1);
+      },
+      onUpdate(fn) { venueUpdates.push(fn); },
+      asset(name) { return name; },
+      set camShift(v) { venueCam = v; },
+    };
+    VENUES[k].build(ctx); game.venue = k; game.profile.venue = k; saveProfile();
+    if (game.mode === 'hub' && ui.venues) ui.venues(game);
   }
-  setVenue(game.profile.venue); trees(scene);
+  setVenue(new URLSearchParams(location.search).get('venue') || game.profile.venue);
 
   const cam = new THREE.PerspectiveCamera(50, host.clientWidth / host.clientHeight, 0.1, 900);
   const ctl = new OrbitControls(cam, renderer.domElement);
   Object.assign(ctl, { enableDamping: true, dampingFactor: 0.08, maxPolarAngle: Math.PI * 0.47, minDistance: 8, maxDistance: 90, enablePan: false });
-  const hubPos = () => cam.aspect < 1 ? [16, 34, -52] : [9, 17, -29];
+  const hubPos = () => { const h = (venueCam && venueCam.hub) || [9, 17, -29]; return cam.aspect < 1 ? h.map(x => x * 1.75) : h; };
   cam.position.set(...hubPos()); ctl.target.set(0, 0.5, 1);
 
   // the ring itself, from the model
@@ -277,6 +275,7 @@ export async function start(host, ui) {
     const now = performance.now(), dt = Math.min(0.05, (now - last) / 1000); last = now;
     if (camT < 1) { camT = Math.min(1, camT + dt / camDur); const e = camT * camT * (3 - 2 * camT); cam.position.lerpVectors(camFrom.p, camTo.p, e); ctl.target.lerpVectors(camFrom.t, camTo.t, e); cam.lookAt(ctl.target); }
     else if (game.mode === 'hub') ctl.update(); else cam.lookAt(ctl.target);
+    for (const fn of venueUpdates) fn(dt, now / 1000);
     if (game.charging) { game.chargeT += dt; const ph = (game.chargeT / 1.1) % 2; game.charge = ph < 1 ? ph : 2 - ph; ui.meter(game.charge, SWEET); }
     if (athletes && !game.freeze) for (const k of ORDER) { const a = athletes[k], mine = game.mode === 'cage' && game.cage === k;
       if (!mine && game.mode === 'cage' && (frameNo + ORDER.indexOf(k)) % 3) continue;           // the others idle at a third of the rate
@@ -289,7 +288,7 @@ export async function start(host, ui) {
     renderer.render(scene, cam);
   });
 
-  return { enterCage, leaveCage, setVenue, CAGES, ORDER, VENUES, levelOf, xpFor, BALLS, SWEET, game,
+  return { enterCage, leaveCage, setVenue(k) { setVenue(k); if (game.mode === 'hub') flyTo(hubPos(), [0, 0.5, 1]); }, unlocked, VENUE_ORDER, CAGES, ORDER, VENUES, levelOf, xpFor, BALLS, SWEET, game,
     replay() { enterCage(game.cage); }, saveProfile,
     poseAt(k, tm) { const a = athletes[k]; game.freeze = true; startMotion(a, () => {}); a.motion.t = Math.max(0, tm - 0.001); if (k === 'basketball') { a.idle.stop(); a.jump.play(); a.jump.time = 0.36 + tm; a.jump.weight = 1; }
       const bp = stepAthlete(a, 0.001, true); if (bp) { ballMesh.visible = true; ballMesh.position.copy(bp); } return !!bp; },

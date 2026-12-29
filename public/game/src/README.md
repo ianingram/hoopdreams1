@@ -7,3 +7,5 @@ human body cloned for each cage, each sport's motion steered through its skeleto
 model exported from the 3D Builds design, meshopt-compressed.
 
 `../player.glb` is "The Basketball Player" from ara3d (CC0 MakeHuman body, CMU motion-capture clips), meshopt-compressed.
+
+- `venues.js` — the four venues (City park L1, The mall L2, Cruise ship L3, Future city L4). `?all=1` unlocks all, `?venue=ship` opens one.
