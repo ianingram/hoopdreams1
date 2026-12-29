@@ -104,7 +104,7 @@ function mall(ctx) {
   // escalators to the upper level
   for (const a of [1.2, 4.4]) { const e = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.5, 11), new THREE.MeshStandardMaterial({ color: 0xc9ccd1, metalness: 0.5, roughness: 0.3 }));
     e.position.set(Math.cos(a) * 31, H1 / 2 + 0.2, Math.sin(a) * 31); e.rotation.y = -a; e.rotateX(-Math.atan2(H1, 11)); g.add(e); }
-  ctx.camShift = { hub: [6, 11, -23] };
+  ctx.camShift = { hub: [6, 11, -23], phone: [9, 14.5, -30] };
   // warm downlights round the atrium
   for (let i = 0; i < 8; i++) { const a = i / 8 * TAU, l = new THREE.PointLight(0xffe2b8, 40, 30, 2); l.position.set(Math.cos(a) * 30, H1 - 0.4, Math.sin(a) * 30); g.add(l); }
 }
@@ -154,7 +154,7 @@ function ship(ctx) {
   // a far coastline
   const land = new THREE.MeshStandardMaterial({ color: 0x6f8a78, roughness: 1 });
   for (let i = 0; i < 9; i++) { const h = 30 + rnd() * 60, m = new THREE.Mesh(new THREE.ConeGeometry(60 + rnd() * 60, h, 7), land); const a = 0.7 + i * 0.12; m.position.set(Math.cos(a) * 1100, -12 + h / 2 - 8, Math.sin(a) * 1100); g.add(m); }
-  ctx.camShift = { hub: [30, 9, 38] };
+  ctx.camShift = { hub: [30, 9, 38], phone: [22, 40, 28] };
 }
 
 /* ---------------------------------------------------------------- the future city at night */

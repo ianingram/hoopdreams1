@@ -120,7 +120,7 @@ export async function start(host, ui) {
   const cam = new THREE.PerspectiveCamera(50, host.clientWidth / host.clientHeight, 0.1, 900);
   const ctl = new OrbitControls(cam, renderer.domElement);
   Object.assign(ctl, { enableDamping: true, dampingFactor: 0.08, maxPolarAngle: Math.PI * 0.47, minDistance: 8, maxDistance: 90, enablePan: false });
-  const hubPos = () => { const h = (venueCam && venueCam.hub) || [9, 17, -29]; return cam.aspect < 1 ? h.map(x => x * 1.75) : h; };
+  const hubPos = () => { const h = (venueCam && venueCam.hub) || [9, 17, -29]; if (cam.aspect >= 1) return h; return (venueCam && venueCam.phone) || [h[0] * 1.4, h[1] * 2.1, h[2] * 1.4]; };
   cam.position.set(...hubPos()); ctl.target.set(0, 0.5, 1);
 
   // the ring itself, from the model
