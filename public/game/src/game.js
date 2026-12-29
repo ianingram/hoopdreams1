@@ -40,8 +40,8 @@ function slab() {
   const [ax, ay] = STRIP.a, [bx, by] = STRIP.b, L = Math.hypot(bx - ax, by - ay), ux = (bx - ax) / L, uy = (by - ay) / L, nx = -uy * STRIP.w / 2, ny = ux * STRIP.w / 2;
   const sg = new THREE.ShapeGeometry(new THREE.Shape([[ax + nx, ay + ny], [bx + nx, by + ny], [bx - nx, by - ny], [ax - nx, ay - ny]].map(([x, y]) => new THREE.Vector2(x, y))));
   sg.rotateX(-Math.PI / 2); worldUV(sg);
-  const m2 = new THREE.Mesh(sg, mat.clone()); Object.assign(m2.material, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
-  m2.position.y = 0.011; m2.receiveShadow = true; grp.add(m2);
+  const m2 = new THREE.Mesh(sg, mat);   // between the ground and the pad: the pad wins where they overlap
+  m2.position.y = 0.006; m2.receiveShadow = true; grp.add(m2);
   const edge = new THREE.Mesh(new THREE.CylinderGeometry(SLAB_R, SLAB_R, 0.12, 160, 1, true), new THREE.MeshStandardMaterial({ color: 0xa9a49b, roughness: 0.9 }));
   edge.position.y = -0.048; grp.add(edge); return grp;
 }
