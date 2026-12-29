@@ -15,6 +15,7 @@ import { CAGES, ORDER } from './cages.js';
 import { prepare, shotFor, simulate, IN, G } from './sim.js';
 import { makeAthletes, stepAthlete, startMotion } from './athletes.js';
 import { VENUES, VENUE_ORDER, skyDome } from './venues.js';
+import { makeBoards } from './scoreboards.js';
 const BALLS = 10;
 const V3 = a => new THREE.Vector3(...a);
 for (const k of ORDER) prepare(CAGES[k]);
@@ -66,8 +67,9 @@ function blip(kind) {
 
 /* ==== the profile: best per cage, experience, level, venue; career and friends grow from this */
 const SAVE = 'hoopdreams.game.v1';
-function loadProfile() { try { return Object.assign({ name: 'Player', xp: 0, rounds: 0, best: {}, venue: 'park' }, JSON.parse(localStorage.getItem(SAVE) || '{}')); }
-  catch (e) { return { name: 'Player', xp: 0, rounds: 0, best: {}, venue: 'park' }; } }
+// best: each cage's best anywhere; bestV: each venue's own bests; log: the last 40 rounds
+const freshProfile = () => ({ name: 'Player', xp: 0, rounds: 0, best: {}, bestV: {}, log: [], venue: 'park' });
+function loadProfile() { try { return Object.assign(freshProfile(), JSON.parse(localStorage.getItem(SAVE) || '{}')); } catch (e) { return freshProfile(); } }
 function saveProfile() { try { localStorage.setItem(SAVE, JSON.stringify(game.profile)); } catch (e) {} }
 const levelOf = xp => Math.floor(Math.sqrt(xp / 60)) + 1;
 const xpFor = lv => 60 * (lv - 1) * (lv - 1);
@@ -78,6 +80,7 @@ const game = { mode: 'hub', cage: null, shots: 0, score: 0, streak: 0, ball: nul
 window.__game = game;
 
 export async function start(host, ui) {
+  let boards = null;   // the LED boards on the cages, made once the ring has loaded
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2)); renderer.setSize(host.clientWidth, host.clientHeight);
   renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -113,6 +116,7 @@ export async function start(host, ui) {
       set camShift(v) { venueCam = v; },
     };
     VENUES[k].build(ctx); game.venue = k; game.profile.venue = k; saveProfile();
+    if (boards && game.mode === 'hub') boards.hub(game.profile.best, VENUES[k].name);
     if (game.mode === 'hub' && ui.venues) ui.venues(game);
   }
   setVenue(new URLSearchParams(location.search).get('venue') || game.profile.venue);
@@ -160,9 +164,14 @@ export async function start(host, ui) {
     return [p.toArray(), at.toArray()];
   }
 
+  // the LED boards, each set where its player can read it from the (wide-screen) cage view
+  boards = makeBoards(scene, gl.scene, CAGES, ORDER);
+  for (const k of ORDER) { const a = cam.aspect; cam.aspect = 16 / 9; const [p, at] = cageView(CAGES[k]); cam.aspect = a; boards.fitInfo = boards.fitInfo || {}; boards.fitInfo[k] = boards.fit(k, p, at); }
+  boards.hub(game.profile.best, VENUES[game.venue].name);
+
   /* ---- rounds */
   function enterCage(k) {
-    const c = CAGES[k]; game.mode = 'cage'; game.cage = k; game.shots = 0; game.score = 0; game.streak = 0; game.feed = [];
+    const c = CAGES[k]; game.mode = 'cage'; game.cage = k; game.shots = 0; game.score = 0; game.streak = 0; game.feed = []; game.marks = [];
     ctl.enabled = false; const [p, at] = cageView(c); flyTo(p, at);
     glows.clear();
     for (const t of c.targets) {
@@ -171,11 +180,11 @@ export async function start(host, ui) {
       if (t.kind === 'zone') { const g = new THREE.Mesh(new THREE.PlaneGeometry(t.w, t.h), new THREE.MeshBasicMaterial({ color: 0x4fe0ff, transparent: true, opacity: 0.22, side: THREE.DoubleSide }));
         g.position.copy(V3(t.c)); g.lookAt(V3(t.c).add(c.planeN)); glows.add(g); t.glow = g; }
     }
-    resetBall(); ui.enterCage(c, game);
+    resetBall(); ui.enterCage(c, game); liveBoard();
   }
   function leaveCage() {
     game.mode = 'hub'; game.cage = null; ballMesh.visible = false; mark.visible = false; glows.clear();
-    flyTo(hubPos(), [0, 0.5, 1]); setTimeout(() => { ctl.enabled = true; }, 1200); ui.hub(game);
+    flyTo(hubPos(), [0, 0.5, 1]); setTimeout(() => { ctl.enabled = true; }, 1200); ui.hub(game); boards.hub(game.profile.best, VENUES[game.venue].name);
   }
   function resetBall() {
     const c = CAGES[game.cage]; ballMesh.material.color.set(c.ball.color);
@@ -185,6 +194,8 @@ export async function start(host, ui) {
   function endRound() {
     const c = CAGES[game.cage], k = game.cage, p = game.profile;
     const best = p.best[k] || 0, isBest = game.score > best; if (isBest) p.best[k] = game.score;
+    const vb = (p.bestV[game.venue] = p.bestV[game.venue] || {}), venueBest = game.score > (vb[k] || 0); if (venueBest) vb[k] = game.score;
+    p.log.unshift({ k, v: game.venue, s: game.score, at: Date.now() }); p.log.length = Math.min(p.log.length, 40);
     const before = levelOf(p.xp); const xp = 10 + game.score * 3; p.xp += xp; p.rounds++; saveProfile();
     ui.roundOver({ cage: c, score: game.score, best: Math.max(best, game.score), isBest, xp, levelUp: levelOf(p.xp) > before, level: levelOf(p.xp) });
   }
@@ -209,7 +220,7 @@ export async function start(host, ui) {
     const aim = game.aim.clone().addScaledVector(c.s, (Math.random() - 0.5) * 2 * wobble).add(new THREE.Vector3(0, (Math.random() - 0.5) * 2 * wobble, 0));
     const go = from => { from = from ? from.clone() : c.releaseV.clone(); if (c.lane === undefined && !c.rim && !from) from = c.releaseV.clone();
       const sim = simulate(c, from, shotFor(c, from, aim, power, SWEET)); b.sim = sim; b.t = 0; b.ev = 0; b.result = sim.result; b.state = 'flying'; };
-    game.shots++; mark.visible = false; ui.shot(game);
+    game.shots++; mark.visible = false; ui.shot(game); liveBoard();
     const ath = athletes && athletes[game.cage];
     if (ath) { b.state = 'winding'; startMotion(ath, p => go(game.cage === 'soccer' ? V3(c.start) : p)); }
     else { go(null); b.t = -0.14; }
@@ -230,7 +241,7 @@ export async function start(host, ui) {
       b.p = new THREE.Vector3(p0[1] + (p1[1] - p0[1]) * u, p0[2] + (p1[2] - p0[2]) * u, p0[3] + (p1[3] - p0[3]) * u);
       ballMesh.position.copy(b.p); ballMesh.rotation.x += dt * 9;
       if (c.ball.egg) { const d = new THREE.Vector3(p1[1] - p0[1], p1[2] - p0[2], p1[3] - p0[3]); if (d.lengthSq() > 1e-8) ballMesh.lookAt(b.p.clone().add(d)); ballMesh.rotateX(Math.PI / 2); }
-      if (b.t >= b.sim.t) { b.state = 'returning'; b.ret = { from: b.p.clone(), t: 0 }; if (!b.result) { game.streak = 0; ui.miss(game); } }
+      if (b.t >= b.sim.t) { b.state = 'returning'; b.ret = { from: b.p.clone(), t: 0 }; if (!b.result) { game.streak = 0; game.marks[game.shots - 1] = 'miss'; ui.miss(game); liveBoard(); } }
     } else if (b.state === 'returning') {
       // down to the cage floor, roll to the lip, then back to the hands, the way the cage brings it back
       const r = b.ret; r.t += dt; const T = c.lane ? 2.4 : 1.8, u = Math.min(1, r.t / T);
@@ -245,8 +256,9 @@ export async function start(host, ui) {
   function score(r) {
     game.streak++; const bonus = game.streak >= 3 ? 1 : 0; game.score += r.pts + bonus; blip('score');
     if (r.t && r.t.glow) { r.t.glow.material.opacity = 1; setTimeout(() => r.t.glow && (r.t.glow.material.opacity = 0.55), 500); }
-    ui.scored(game, r, bonus);
+    ui.scored(game, r, bonus); game.marks[game.shots - 1] = 'hit'; liveBoard(); boards.flash(game.cage, '+' + (r.pts + bonus));
   }
+  function liveBoard() { if (boards && game.cage) boards.live(game.cage, game, BALLS, game.marks || []); }
 
   /* ---- input: press to start charging where you point, let go to shoot */
   const el = renderer.domElement;
@@ -293,7 +305,7 @@ export async function start(host, ui) {
     poseAt(k, tm) { const a = athletes[k]; game.freeze = true; startMotion(a, () => {}); a.motion.t = Math.max(0, tm - 0.001); if (k === 'basketball') { a.idle.stop(); a.jump.play(); a.jump.time = 0.36 + tm; a.jump.weight = 1; }
       const bp = stepAthlete(a, 0.001, true); if (bp) { ballMesh.visible = true; ballMesh.position.copy(bp); } return !!bp; },
     look(pos, at) { camT = 1; ctl.enabled = false; cam.position.set(...pos); ctl.target.set(...at); cam.lookAt(ctl.target); },
-    athletes: () => athletes,
+    athletes: () => athletes, boards: () => boards,
     simTest(k, i, power) {            // where the ball leaves his hand, and what that shot does, without playing it
       const c = CAGES[k], a = athletes && athletes[k]; let from = c.releaseV.clone();
       if (a && k !== 'soccer') { const M = { basketball: 0.619, football: 0.559, tennis: 0.919, baseball: 0.859 }[k]; this.poseAt(k, M); if (a.releasePoint) from = a.releasePoint.clone(); }

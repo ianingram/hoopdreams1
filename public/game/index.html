@@ -66,18 +66,40 @@
   #over .btns { display:flex; gap:10px; justify-content:center; margin-top:18px; flex-wrap:wrap; }
   button.go { background:var(--orange); color:#fff; border:0; border-radius:12px; padding:11px 18px; font:800 14px system-ui; cursor:pointer; }
   button.ghost { background:rgba(255,255,255,.1); color:var(--ink); border:1px solid var(--line); border-radius:12px; padding:11px 18px; font:700 14px system-ui; cursor:pointer; }
+  /* the scoreboard */
+  #me .sbb { margin-top:8px; width:100%; background:rgba(255,182,39,.12); color:var(--gold); border:1px solid rgba(255,182,39,.35); border-radius:9px; padding:6px 10px; font:800 12px system-ui; letter-spacing:.12em; text-transform:uppercase; cursor:pointer; }
+  #board { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; background:rgba(8,12,24,.6); z-index:5; }
+  #board .box { width:min(720px,94vw); max-height:88vh; overflow:auto; padding:20px 22px; background:#06080e; border:1px solid rgba(255,182,39,.3); }
+  #board h2 { margin:0; font:900 22px ui-monospace,Menlo,monospace; letter-spacing:.16em; color:var(--orange); }
+  #board .top { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:12px; }
+  #board .ring { font:800 13px ui-monospace,Menlo,monospace; color:var(--dim); letter-spacing:.1em; text-transform:uppercase; }
+  #board .ring b { color:var(--gold); font-size:30px; margin-left:8px; vertical-align:middle; }
+  #board table { width:100%; border-collapse:collapse; font:700 15px ui-monospace,Menlo,monospace; }
+  #board th { color:var(--dim); font-size:11px; letter-spacing:.12em; text-transform:uppercase; text-align:right; padding:6px 8px; border-bottom:1px solid var(--line); }
+  #board th:first-child, #board td:first-child { text-align:left; }
+  #board td { text-align:right; padding:9px 8px; border-bottom:1px solid rgba(255,255,255,.06); color:var(--gold); }
+  #board td:first-child { color:var(--ink); }
+  #board td.none { color:#3a404c; }
+  #board td.lock { color:#3a404c; font-size:12px; }
+  #board tr.tot td { color:var(--cyan); border-bottom:0; }
+  #board h3 { margin:18px 0 6px; font:800 12px system-ui; letter-spacing:.14em; text-transform:uppercase; color:var(--dim); }
+  #board .log div { display:flex; justify-content:space-between; gap:10px; padding:5px 0; font:600 13px ui-monospace,Menlo,monospace; color:var(--ink); border-bottom:1px solid rgba(255,255,255,.05); }
+  #board .log span:last-child { color:var(--gold); }
+  #board .log small { color:var(--dim); }
+  #board .soon { color:var(--dim); font-size:12.5px; margin-top:14px; }
+  @media (max-width:640px) { #board table { font-size:13px; } #board th, #board td { padding:7px 5px; } }
   #loading { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; flex-direction:column; gap:10px; background:#0d1628; }
   #loading h1 { margin:0; font:900 40px/1 system-ui; letter-spacing:.06em; }
   #loading h1 b { color:var(--orange); }
   #loading p { color:var(--dim); margin:0; }
-  @media (max-width:640px) { #me { min-width:0; max-width:44vw; padding:9px 12px; } #me .small { font-size:11px; } #brand { padding:9px 12px; } #brand h1 { font-size:17px; } #hud { min-width:0; padding:9px 12px; } #brand .sub { display:none; } .card { min-width:0; padding:9px 12px; } .card .b { display:none; } #venue { top:84px; bottom:auto; left:12px; right:12px; padding:6px; } #venue .vt, #venue .soon { display:none; } #vlist { flex-direction:row; gap:6px; } #venue .vb { flex:1; margin:0; padding:6px 4px; justify-content:center; white-space:nowrap; font-size:11px; } #venue .vb small { display:none; } #hud .sc { font-size:32px; } }
+  @media (max-width:640px) { #me { min-width:0; max-width:44vw; padding:9px 12px; } #me .small { font-size:11px; } #brand { padding:9px 12px; } #brand h1 { font-size:17px; } #hud { min-width:0; padding:9px 12px; } #brand .sub { display:none; } .card { min-width:0; padding:9px 12px; } .card .b { display:none; } #venue { top:146px; bottom:auto; left:12px; right:12px; padding:6px; } #venue .vt, #venue .soon { display:none; } #vlist { flex-direction:row; gap:6px; } #venue .vb { flex:1; margin:0; padding:6px 4px; justify-content:center; white-space:nowrap; font-size:11px; } #venue .vb small { display:none; } #hud .sc { font-size:32px; } }
 </style>
 </head>
 <body>
 <div id="stage"></div>
 
 <div id="brand" class="panel"><h1>HOOP <b>DREAMS</b></h1><div class="sub">Five cages. Ten balls each. Beat your best.</div></div>
-<div id="me" class="panel"><div class="lv">Level 1</div><div class="bar"><i></i></div><div class="small"></div></div>
+<div id="me" class="panel"><div class="lv">Level 1</div><div class="bar"><i></i></div><div class="small"></div><button class="sbb" id="sbBtn" type="button">Scoreboard</button></div>
 <div id="venue" class="panel"><div class="vt">Venue</div><div id="vlist"></div><div class="soon">Friends' leaderboards coming</div></div>
 <div id="cages"></div>
 <div id="labels"></div>
@@ -89,7 +111,11 @@
 <div id="toast"></div>
 
 <div id="over" class="hide"><div class="box panel"><h2></h2><div class="big"></div><div class="line best"></div><div class="line xp"></div><div class="line new"></div>
-  <div class="btns"><button class="go" id="again" type="button">Play again</button><button class="ghost" id="next" type="button">Next cage</button><button class="ghost" id="ring" type="button">The ring</button></div></div></div>
+  <div class="btns"><button class="go" id="again" type="button">Play again</button><button class="ghost" id="next" type="button">Next cage</button><button class="ghost" id="ring" type="button">The ring</button><button class="ghost" id="sbOver" type="button">Scoreboard</button></div></div></div>
+
+<div id="board" class="hide"><div class="box panel"><div class="top"><h2>SCOREBOARD</h2><button class="ghost" id="sbClose" type="button">Close</button></div>
+  <div class="ring">Ring best<b id="sbRing">0</b></div><table id="sbTable"></table><h3>Recent rounds</h3><div class="log" id="sbLog"></div>
+  <div class="soon">Friends' boards come next: your scores are kept on this device for now.</div></div></div>
 
 <div id="loading"><h1>HOOP <b>DREAMS</b></h1><p>Setting up the ring…</p></div>
 
@@ -153,8 +179,31 @@ const ui = {
   },
 };
 $('#back').onclick = () => G.leaveCage();
+ui.board = function () {
+  const p = G.game.profile, vs = G.VENUE_ORDER, el = s => document.createElement(s);
+  $('#sbRing').textContent = G.ORDER.reduce((s, k) => s + (p.best[k] || 0), 0);
+  const tb = $('#sbTable'); tb.innerHTML = ''; const hr = el('tr');
+  ['Cage', 'Best', ...vs.map(v => G.VENUES[v].name.replace(/^The /, ''))].forEach(h => { const th = el('th'); th.textContent = h; hr.appendChild(th); }); tb.appendChild(hr);
+  const cell = (tr, v, cls) => { const td = el('td'); td.textContent = v; if (cls) td.className = cls; tr.appendChild(td); };
+  G.ORDER.forEach(k => { const tr = el('tr'); cell(tr, G.CAGES[k].name); cell(tr, p.best[k] || '–', p.best[k] ? '' : 'none');
+    vs.forEach(v => { if (!G.unlocked(v)) return cell(tr, 'Lv ' + G.VENUES[v].level, 'lock'); const b = (p.bestV[v] || {})[k]; cell(tr, b || '–', b ? '' : 'none'); }); tb.appendChild(tr); });
+  const tr = el('tr'); tr.className = 'tot'; cell(tr, 'Ring'); cell(tr, G.ORDER.reduce((s, k) => s + (p.best[k] || 0), 0));
+  vs.forEach(v => { if (!G.unlocked(v)) return cell(tr, ''); cell(tr, G.ORDER.reduce((s, k) => s + ((p.bestV[v] || {})[k] || 0), 0)); }); tb.appendChild(tr);
+  const log = $('#sbLog'); log.innerHTML = '';
+  if (!p.log.length) { const d = el('div'); d.textContent = 'No rounds yet. Pick a cage and play ten balls.'; log.appendChild(d); }
+  p.log.slice(0, 10).forEach(r => { const d = el('div'), a = el('span'), b = el('span'), when = new Date(r.at);
+    a.textContent = (G.CAGES[r.k] ? G.CAGES[r.k].name : r.k) + ' · ' + (G.VENUES[r.v] ? G.VENUES[r.v].name : r.v) + ' ';
+    const sm = el('small'); sm.textContent = when.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' ' + when.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); a.appendChild(sm);
+    b.textContent = r.s; d.append(a, b); log.appendChild(d); });
+  $('#board').classList.remove('hide');
+};
+$('#sbBtn').onclick = () => ui.board();
+$('#sbClose').onclick = () => $('#board').classList.add('hide');
+$('#board').onclick = e => { if (e.target.id === 'board') $('#board').classList.add('hide'); };
+addEventListener('keydown', e => { if (!G || G.game.mode !== 'hub') return; if (e.key === 'b' || e.key === 'B') { $('#board').classList.contains('hide') ? ui.board() : $('#board').classList.add('hide'); } if (e.key === 'Escape') $('#board').classList.add('hide'); });
 $('#again').onclick = () => { $('#over').classList.add('hide'); G.replay(); };
 $('#ring').onclick = () => G.leaveCage();
+$('#sbOver').onclick = () => { G.leaveCage(); setTimeout(() => ui.board(), 300); };
 $('#next').onclick = () => { const i = G.ORDER.indexOf(G.game.cage); G.enterCage(G.ORDER[(i + 1) % G.ORDER.length]); };
 (async () => {
   try { const c = document.createElement('canvas'); if (!(c.getContext('webgl2') || c.getContext('webgl'))) throw 0; }
