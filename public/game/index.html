@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Hoop Dreams: the game</title>
+<style>
+  :root { --ink:#f2efe6; --dim:#aab6c6; --navy:#14213d; --panel:rgba(20,33,61,.9); --orange:#e8742a; --gold:#ffc53d; --cyan:#4fe0ff; --line:rgba(255,255,255,.14); }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; height:100%; overflow:hidden; background:#0d1628; color:var(--ink); font:15px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif; user-select:none; -webkit-user-select:none; }
+  #stage { position:fixed; inset:0; touch-action:none; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:16px; backdrop-filter:blur(6px); -webkit-backdrop-filter:blur(6px); }
+  .hide { display:none !important; }
+  /* hub */
+  #brand { position:fixed; left:18px; top:16px; padding:12px 16px; }
+  #brand h1 { margin:0; font:800 22px/1 system-ui; letter-spacing:.08em; }
+  #brand h1 b { color:var(--orange); }
+  #brand .sub { color:var(--dim); font-size:12.5px; margin-top:4px; }
+  #me { position:fixed; right:18px; top:16px; padding:12px 16px; min-width:210px; }
+  #me .lv { font-weight:800; font-size:16px; }
+  #me .bar { height:6px; background:rgba(255,255,255,.12); border-radius:9px; margin:7px 0 4px; overflow:hidden; }
+  #me .bar i { display:block; height:100%; background:var(--orange); width:0; }
+  #me .small { color:var(--dim); font-size:12px; }
+  #cages { position:fixed; left:50%; bottom:18px; transform:translateX(-50%); display:flex; gap:10px; flex-wrap:wrap; justify-content:center; max-width:calc(100% - 24px); }
+  .card { padding:12px 16px; min-width:132px; cursor:pointer; text-align:left; color:var(--ink); font:inherit; }
+  .card:hover { border-color:var(--orange); }
+  .card .k { color:var(--orange); font:700 11px system-ui; letter-spacing:.14em; text-transform:uppercase; }
+  .card .n { font-weight:800; font-size:17px; margin:2px 0; }
+  .card .b { color:var(--dim); font-size:12.5px; }
+  #venue { position:fixed; left:18px; bottom:18px; padding:10px 14px; font-size:13px; }
+  #venue b { color:var(--cyan); }
+  #venue .soon { color:var(--dim); font-size:12px; margin-top:3px; }
+  .lab { position:fixed; transform:translate(-50%,-100%); background:rgba(20,33,61,.85); border:1px solid var(--line); padding:4px 10px; border-radius:8px; font:700 13px system-ui; cursor:pointer; white-space:nowrap; }
+  .lab small { color:var(--orange); margin-right:6px; }
+  /* in a cage */
+  #hud { position:fixed; left:18px; top:16px; padding:12px 16px; min-width:220px; }
+  #hud .k { color:var(--orange); font:700 11px system-ui; letter-spacing:.14em; text-transform:uppercase; }
+  #hud .sc { font:800 40px/1.05 system-ui; }
+  #hud .row { color:var(--dim); font-size:13px; display:flex; gap:12px; }
+  #balls { display:flex; gap:5px; margin-top:8px; }
+  #balls i { width:12px; height:12px; border-radius:50%; background:rgba(255,255,255,.18); }
+  #balls i.used { background:rgba(255,255,255,.06); }
+  #balls i.hit { background:var(--gold); }
+  #balls i.miss { background:rgba(255,255,255,.35); }
+  #back { position:fixed; right:18px; top:16px; padding:10px 14px; color:var(--ink); font:700 13px system-ui; cursor:pointer; }
+  #tip { position:fixed; left:50%; bottom:22px; transform:translateX(-50%); padding:9px 16px; font-size:14px; color:var(--dim); text-align:center; max-width:calc(100% - 24px); }
+  #meter { position:fixed; left:50%; bottom:70px; transform:translateX(-50%); width:min(420px,80vw); height:18px; border-radius:99px; background:rgba(13,22,40,.8); border:1px solid var(--line); overflow:hidden; }
+  #meter .zone { position:absolute; top:0; bottom:0; background:rgba(80,220,120,.45); }
+  #meter .fill { position:absolute; left:0; top:0; bottom:0; background:linear-gradient(90deg,#4fe0ff,#e8742a); width:0; }
+  #meter .tick { position:absolute; top:-2px; bottom:-2px; width:3px; background:#fff; }
+  #toast { position:fixed; left:50%; top:30%; transform:translate(-50%,-50%); font:900 44px/1 system-ui; color:var(--gold); text-shadow:0 4px 24px rgba(0,0,0,.5); pointer-events:none; opacity:0; transition:opacity .2s, transform .5s; text-align:center; }
+  #toast small { display:block; font-size:18px; color:#fff; margin-top:6px; font-weight:700; }
+  #toast.on { opacity:1; transform:translate(-50%,-62%); }
+  /* round over */
+  #over { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; background:rgba(8,12,24,.55); }
+  #over .box { padding:26px 30px; text-align:center; min-width:300px; }
+  #over h2 { margin:0 0 4px; font:800 15px system-ui; letter-spacing:.14em; text-transform:uppercase; color:var(--orange); }
+  #over .big { font:900 64px/1 system-ui; margin:6px 0; }
+  #over .line { color:var(--dim); margin:4px 0; }
+  #over .new { color:var(--gold); font-weight:800; }
+  #over .btns { display:flex; gap:10px; justify-content:center; margin-top:18px; flex-wrap:wrap; }
+  button.go { background:var(--orange); color:#fff; border:0; border-radius:12px; padding:11px 18px; font:800 14px system-ui; cursor:pointer; }
+  button.ghost { background:rgba(255,255,255,.1); color:var(--ink); border:1px solid var(--line); border-radius:12px; padding:11px 18px; font:700 14px system-ui; cursor:pointer; }
+  #loading { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; flex-direction:column; gap:10px; background:#0d1628; }
+  #loading h1 { margin:0; font:900 40px/1 system-ui; letter-spacing:.06em; }
+  #loading h1 b { color:var(--orange); }
+  #loading p { color:var(--dim); margin:0; }
+  @media (max-width:640px) { #me { min-width:0; max-width:44vw; padding:9px 12px; } #me .small { font-size:11px; } #brand { padding:9px 12px; } #brand h1 { font-size:17px; } #hud { min-width:0; padding:9px 12px; } #brand .sub { display:none; } .card { min-width:0; padding:9px 12px; } .card .b { display:none; } #venue { display:none; } #hud .sc { font-size:32px; } }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+
+<div id="brand" class="panel"><h1>HOOP <b>DREAMS</b></h1><div class="sub">Five cages. Ten balls each. Beat your best.</div></div>
+<div id="me" class="panel"><div class="lv">Level 1</div><div class="bar"><i></i></div><div class="small"></div></div>
+<div id="venue" class="panel"><b>City park</b><div class="soon">More venues, career and friends' leaderboards coming</div></div>
+<div id="cages"></div>
+<div id="labels"></div>
+
+<div id="hud" class="panel hide"><div class="k"></div><div class="sc">0</div><div class="row"><span class="shot"></span><span class="best"></span></div><div id="balls"></div></div>
+<button id="back" class="panel hide" type="button">← The ring</button>
+<div id="tip" class="panel hide"></div>
+<div id="meter" class="hide"><div class="zone"></div><div class="fill"></div><div class="tick"></div></div>
+<div id="toast"></div>
+
+<div id="over" class="hide"><div class="box panel"><h2></h2><div class="big"></div><div class="line best"></div><div class="line xp"></div><div class="line new"></div>
+  <div class="btns"><button class="go" id="again" type="button">Play again</button><button class="ghost" id="next" type="button">Next cage</button><button class="ghost" id="ring" type="button">The ring</button></div></div></div>
+
+<div id="loading"><h1>HOOP <b>DREAMS</b></h1><p>Setting up the ring…</p></div>
+
+<script src="game.js"></script>
+<script>
+const $ = s => document.querySelector(s);
+let G = null;
+const ui = {
+  hub(game) {
+    ['#brand','#me','#venue','#cages','#labels'].forEach(s => $(s).classList.remove('hide'));
+    ['#hud','#back','#tip','#meter','#over'].forEach(s => $(s).classList.add('hide'));
+    const p = game.profile, lv = G.levelOf(p.xp), a = G.xpFor(lv), b = G.xpFor(lv + 1);
+    $('#me .lv').textContent = 'Level ' + lv;
+    $('#me .bar i').style.width = Math.round((p.xp - a) / (b - a) * 100) + '%';
+    const total = G.ORDER.reduce((s, k) => s + (p.best[k] || 0), 0);
+    $('#me .small').textContent = (b - p.xp) + ' XP to level ' + (lv + 1) + ' · Ring best ' + total;
+    const box = $('#cages'); box.innerHTML = '';
+    G.ORDER.forEach(k => { const c = G.CAGES[k], el = document.createElement('button'); el.className = 'card panel'; el.type = 'button';
+      el.innerHTML = '<div class="k"></div><div class="n"></div><div class="b"></div>';
+      el.querySelector('.k').textContent = 'Cage ' + c.key; el.querySelector('.n').textContent = c.name;
+      el.querySelector('.b').textContent = p.best[k] ? 'Best ' + p.best[k] : 'Not played yet';
+      el.onclick = () => G.enterCage(k); box.appendChild(el); });
+    const labs = $('#labels'); labs.innerHTML = '';
+    G.ORDER.forEach(k => { const d = document.createElement('div'); d.className = 'lab'; d.dataset.k = k;
+      d.innerHTML = '<small></small><span></span>'; d.querySelector('small').textContent = G.CAGES[k].key; d.querySelector('span').textContent = G.CAGES[k].name;
+      d.onclick = () => G.enterCage(k); labs.appendChild(d); });
+  },
+  labels(project) { document.querySelectorAll('#labels .lab').forEach(d => { const q = project(d.dataset.k); if (!q) { d.style.display = 'none'; return; } d.style.display = ''; d.style.left = q[0] + 'px'; d.style.top = q[1] + 'px'; }); },
+  enterCage(c, game) {
+    ['#brand','#me','#venue','#cages','#labels','#over'].forEach(s => $(s).classList.add('hide'));
+    ['#hud','#back','#tip'].forEach(s => $(s).classList.remove('hide'));
+    $('#hud .k').textContent = 'Cage ' + c.key + ' · ' + c.name; $('#tip').textContent = c.tip + '  (Esc to leave)';
+    $('#balls').innerHTML = '<i></i>'.repeat(G.BALLS); this.shot(game);
+  },
+  shot(game) {
+    $('#hud .sc').textContent = game.score; $('#hud .shot').textContent = 'Ball ' + Math.min(game.shots + (game.ball && game.ball.state === 'ready' ? 1 : 0), G.BALLS) + ' of ' + G.BALLS;
+    const best = game.profile.best[game.cage]; $('#hud .best').textContent = best ? 'Best ' + best : '';
+  },
+  scored(game, r, bonus) { this.shot(game); const i = $('#balls').children[game.shots - 1]; if (i) i.className = 'hit';
+    this.toast(r.label + ' +' + r.pts, bonus ? 'Streak bonus +' + bonus : ''); },
+  miss(game) { const i = $('#balls').children[game.shots - 1]; if (i) i.className = 'miss'; this.shot(game); },
+  meter(v, sweet) {
+    const m = $('#meter'); if (v == null) { m.classList.add('hide'); return; } m.classList.remove('hide');
+    const w = 0.12; Object.assign(m.querySelector('.zone').style, { left: (sweet - w / 2) * 100 + '%', width: w * 100 + '%' });
+    m.querySelector('.fill').style.width = v * 100 + '%'; m.querySelector('.tick').style.left = 'calc(' + v * 100 + '% - 1px)';
+  },
+  toast(t, s) { const el = $('#toast'); el.textContent = t; if (s) { const sm = document.createElement('small'); sm.textContent = s; el.appendChild(sm); }
+    el.classList.add('on'); clearTimeout(this._tt); this._tt = setTimeout(() => el.classList.remove('on'), 1100); },
+  roundOver(r) {
+    $('#over').classList.remove('hide'); $('#over h2').textContent = r.cage.name + ' · round over';
+    $('#over .big').textContent = r.score; $('#over .best').textContent = 'Best ' + r.best;
+    $('#over .xp').textContent = '+' + r.xp + ' XP';
+    $('#over .new').textContent = [r.isBest && r.score > 0 ? 'New best!' : '', r.levelUp ? 'Level up! You are level ' + r.level : ''].filter(Boolean).join('  ');
+  },
+};
+$('#back').onclick = () => G.leaveCage();
+$('#again').onclick = () => { $('#over').classList.add('hide'); G.replay(); };
+$('#ring').onclick = () => G.leaveCage();
+$('#next').onclick = () => { const i = G.ORDER.indexOf(G.game.cage); G.enterCage(G.ORDER[(i + 1) % G.ORDER.length]); };
+(async () => {
+  try { const c = document.createElement('canvas'); if (!(c.getContext('webgl2') || c.getContext('webgl'))) throw 0; }
+  catch (e) { $('#loading p').textContent = 'This browser can\u2019t show 3D.'; return; }
+  try { window.G = G = await HoopDreamsGame.start($('#stage'), ui); } catch (e) { console.error(e); $('#loading p').textContent = 'The ring didn\u2019t load.'; return; }
+  $('#loading').remove(); ui.hub(G.game);
+})();
+</script>
+</body>
+</html>
