@@ -13,7 +13,7 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 
 import { CAGES, ORDER } from './cages.js';
 import { prepare, shotFor, simulate, IN, G } from './sim.js';
-import { makeAthletes, stepAthlete, startMotion } from './athletes.js';
+import { makeAthletes, stepAthlete, startMotion, RELEASE } from './athletes.js';
 import { VENUES, VENUE_ORDER, skyDome } from './venues.js';
 import { makeBoards } from './scoreboards.js';
 import * as SND from './sound.js';
@@ -79,7 +79,7 @@ game.muted = !!game.profile.muted; SND.setMuted(game.muted);
 window.__game = game;
 
 export async function start(host, ui) {
-  let boards = null;   // the LED boards on the cages, made once the ring has loaded
+  let ringRoot = null; let boards = null;   // the LED boards on the cages, made once the ring has loaded
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2)); renderer.setSize(host.clientWidth, host.clientHeight);
   renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -142,7 +142,7 @@ export async function start(host, ui) {
     if (!o.isMesh) return; o.castShadow = true; o.receiveShadow = true;
     if (/__ball$/.test(o.name)) o.visible = false;        // the model's balls; the game throws its own
   });
-  scene.add(gl.scene);
+  scene.add(gl.scene); ringRoot = gl.scene;
   // the players: the real body at each cage; the model's grey figures stay only if it cannot load
   let athletes = null;
   if (pbuf) try {
@@ -151,7 +151,40 @@ export async function start(host, ui) {
   } catch (e) { console.warn('[game] players did not load', e); athletes = null; }
 
   // the ball in play
-  const ballMesh = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), new THREE.MeshStandardMaterial({ roughness: 0.6 }));
+  const ballMesh = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 20), new THREE.MeshStandardMaterial({ roughness: 0.6 }));
+  /* each ball wears its own seams, so its spin can be seen */
+  const ballSkins = {};
+  function ballSkin(k) {
+    if (ballSkins[k]) return ballSkins[k];
+    const W = 512, H = 256, cv = document.createElement('canvas'); cv.width = W; cv.height = H; const q = cv.getContext('2d');
+    const wave = (amp, ph, y0) => { q.beginPath(); for (let x = 0; x <= W; x += 4) { const y = y0 + amp * Math.sin(x / W * Math.PI * 2 * 2 + ph); x ? q.lineTo(x, y) : q.moveTo(x, y); } q.stroke(); };
+    if (k === 'basketball') { q.fillStyle = '#d9692b'; q.fillRect(0, 0, W, H); for (let i = 0; i < 2500; i++) { q.fillStyle = 'rgba(0,0,0,' + (Math.random() * 0.12) + ')'; q.fillRect(Math.random() * W, Math.random() * H, 2, 2); }
+      q.strokeStyle = '#1a1a1a'; q.lineWidth = 5; q.beginPath(); q.moveTo(0, H / 2); q.lineTo(W, H / 2); q.stroke(); for (const x of [0, W / 2, W]) { q.beginPath(); q.moveTo(x, 0); q.lineTo(x, H); q.stroke(); }
+      for (const x0 of [W / 4, 3 * W / 4]) { q.beginPath(); for (let y = 0; y <= H; y += 4) { const x = x0 + Math.sin(y / H * Math.PI) * W * 0.11 * (x0 < W / 2 ? 1 : -1); y ? q.lineTo(x, y) : q.moveTo(x, y); } q.stroke(); } }
+    else if (k === 'soccer') { q.fillStyle = '#f4f4f0'; q.fillRect(0, 0, W, H); q.fillStyle = '#1b1b1b';
+      for (let r = 0; r < 5; r++) for (let i = 0; i < 6; i++) { const x = (i + (r % 2) * 0.5) * W / 6, y = H * (0.1 + r * 0.2), s = 22 / Math.max(0.35, Math.sin((y / H) * Math.PI));
+        q.beginPath(); for (let a = 0; a < 5; a++) { const an = a / 5 * Math.PI * 2 - Math.PI / 2; q.lineTo(x + Math.cos(an) * s, y + Math.sin(an) * 22); } q.closePath(); q.fill(); }
+      q.strokeStyle = 'rgba(0,0,0,.25)'; q.lineWidth = 2; for (let r = 0; r < 6; r++) wave(8, r, H * (r / 5)); }
+    else if (k === 'football') { q.fillStyle = '#7a3b1d'; q.fillRect(0, 0, W, H); for (let i = 0; i < 3000; i++) { q.fillStyle = 'rgba(0,0,0,' + (Math.random() * 0.15) + ')'; q.fillRect(Math.random() * W, Math.random() * H, 2, 2); }
+      q.fillStyle = '#f2efe6'; q.fillRect(0, H * 0.13, W, H * 0.05); q.fillRect(0, H * 0.82, W, H * 0.05);
+      q.fillRect(W * 0.235, H * 0.3, W * 0.03, H * 0.4); for (let y = H * 0.32; y < H * 0.68; y += H * 0.05) q.fillRect(W * 0.21, y, W * 0.08, H * 0.018);
+      q.strokeStyle = 'rgba(0,0,0,.45)'; q.lineWidth = 2; for (const x of [0, W / 4, W / 2, 3 * W / 4]) { q.beginPath(); q.moveTo(x, 0); q.lineTo(x, H); q.stroke(); } }
+    else if (k === 'tennis') { q.fillStyle = '#cfe83a'; q.fillRect(0, 0, W, H); for (let i = 0; i < 4000; i++) { q.fillStyle = 'rgba(255,255,255,' + (Math.random() * 0.18) + ')'; q.fillRect(Math.random() * W, Math.random() * H, 2, 2); }
+      q.strokeStyle = '#f7f7ee'; q.lineWidth = 9; wave(H * 0.28, 0, H / 2); }
+    else { q.fillStyle = '#f5f2ea'; q.fillRect(0, 0, W, H); q.strokeStyle = '#c8322a'; q.lineWidth = 3;
+      for (const off of [-5, 5]) wave(H * 0.28, 0, H / 2 + off);
+      q.lineWidth = 2; for (let x = 0; x < W; x += 10) { const y = H / 2 + H * 0.28 * Math.sin(x / W * Math.PI * 4); q.beginPath(); q.moveTo(x - 4, y - 9); q.lineTo(x + 4, y + 9); q.stroke(); } }
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4; return (ballSkins[k] = tex);
+  }
+  /* a fading trail behind the ball in flight, so a fast serve or pitch can be followed */
+  const TRAIL = 48, trailPos = new Float32Array(TRAIL * 3), trailCol = new Float32Array(TRAIL * 3), trailGeo = new THREE.BufferGeometry();
+  trailGeo.setAttribute('position', new THREE.BufferAttribute(trailPos, 3)); trailGeo.setAttribute('color', new THREE.BufferAttribute(trailCol, 3));
+  const trail = new THREE.Line(trailGeo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending }));
+  trail.frustumCulled = false; trail.visible = false; scene.add(trail); let trailN = 0;
+  function trailPush(p, hot) { trailPos.copyWithin(3, 0, (TRAIL - 1) * 3); trailPos[0] = p.x; trailPos[1] = p.y; trailPos[2] = p.z; trailN = Math.min(TRAIL, trailN + 1);
+    for (let i = 0; i < TRAIL; i++) { const k = i < trailN ? Math.pow(1 - i / TRAIL, 1.6) : 0; trailCol[i * 3] = k * (hot ? 1 : 0.9); trailCol[i * 3 + 1] = k * (hot ? 0.75 : 0.95); trailCol[i * 3 + 2] = k * (hot ? 0.35 : 1); }
+    trailGeo.setDrawRange(0, trailN); trailGeo.attributes.position.needsUpdate = true; trailGeo.attributes.color.needsUpdate = true; }
+  const QS = new THREE.Quaternion(), AX = new THREE.Vector3();
   ballMesh.castShadow = true; ballMesh.visible = false; scene.add(ballMesh);
   // the aim mark on the target wall
   const mark = new THREE.Mesh(new THREE.RingGeometry(0.07, 0.1, 32), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthTest: false }));
@@ -208,6 +241,7 @@ export async function start(host, ui) {
   function resetBall() {
     const c = CAGES[game.cage]; ballMesh.material.color.set(c.ball.color);
     ballMesh.scale.set(c.ball.r, c.ball.r * (c.ball.egg ? 1.55 : 1), c.ball.r); ballMesh.position.copy(V3(c.start)); ballMesh.visible = true;
+    ballMesh.material.map = ballSkin(game.cage); ballMesh.material.color.set(0xffffff); ballMesh.material.needsUpdate = true; trail.visible = false; trailN = 0;
     ballMesh.rotation.set(0, 0, 0); game.ball = { state: 'ready', p: V3(c.start), t: 0, result: null };
     // drills: which target counts this ball, and the shot clock
     const d = game.drill; game.called = null;
@@ -284,7 +318,8 @@ export async function start(host, ui) {
     const lv = levelOf(game.profile.xp), wobble = game.noWobble ? 0 : Math.max(0.03, 0.09 - lv * 0.006);
     const aim = game.aim.clone().addScaledVector(c.s, (Math.random() - 0.5) * 2 * wobble).add(new THREE.Vector3(0, (Math.random() - 0.5) * 2 * wobble, 0));
     const go = from => { from = from ? from.clone() : c.releaseV.clone(); if (c.lane === undefined && !c.rim && !from) from = c.releaseV.clone();
-      const sim = simulate(c, from, shotFor(c, from, aim, power, SWEET)); b.sim = sim; b.t = 0; b.ev = 0; b.result = sim.result; b.state = 'flying'; };
+      const s = shotFor(c, from, aim, power, SWEET), sim = simulate(c, from, s.v0, s.w); b.sim = sim; b.t = 0; b.ev = 0; b.result = sim.result; b.state = 'flying'; b.roll = 0;
+      trailN = 0; trail.visible = true; if (ui.flight) ui.flight(sim.launch, c); };
     game.shots++; mark.visible = false; game.clock = null; if (ui.clock) ui.clock(null); if (game.run && !game.run.t0) game.run.t0 = performance.now(); ui.shot(game); liveBoard();
     const ath = athletes && athletes[game.cage];
     if (ath) { b.state = 'winding'; startMotion(ath, p => go(game.cage === 'soccer' ? V3(c.start) : p)); }
@@ -304,9 +339,13 @@ export async function start(host, ui) {
       let i = 0; while (i < P.length - 2 && P[i + 1][0] < b.t) i++;
       const p0 = P[i], p1 = P[Math.min(i + 1, P.length - 1)], u = p1[0] > p0[0] ? THREE.MathUtils.clamp((b.t - p0[0]) / (p1[0] - p0[0]), 0, 1) : 1;
       b.p = new THREE.Vector3(p0[1] + (p1[1] - p0[1]) * u, p0[2] + (p1[2] - p0[2]) * u, p0[3] + (p1[3] - p0[3]) * u);
-      ballMesh.position.copy(b.p); ballMesh.rotation.x += dt * 9;
-      if (c.ball.egg) { const d = new THREE.Vector3(p1[1] - p0[1], p1[2] - p0[2], p1[3] - p0[3]); if (d.lengthSq() > 1e-8) ballMesh.lookAt(b.p.clone().add(d)); ballMesh.rotateX(Math.PI / 2); }
-      if (b.t >= b.sim.t) { b.state = 'returning'; b.ret = { from: b.p.clone(), t: 0 }; if (!b.result) { game.streak = 0; game.marks[game.shots - 1] = 'miss'; ui.miss(game); liveBoard(); fx.setLevel(0); SND.crowd(0); } }
+      ballMesh.position.copy(b.p); trailPush(b.p, c.ball.speed > 25);
+      // the spin as it really is, slowed where it is too fast to see (a serve's 2,000 rpm shows as a blur of seam)
+      AX.set(p0[4], p0[5], p0[6]); const wr = AX.length(), seen = Math.min(wr, 38);
+      if (c.ball.egg) { const d = new THREE.Vector3(p1[1] - p0[1], p1[2] - p0[2], p1[3] - p0[3]); if (d.lengthSq() > 1e-8) ballMesh.lookAt(b.p.clone().add(d)); ballMesh.rotateX(Math.PI / 2);
+        b.roll += seen * dt; ballMesh.rotateY(b.roll); }            // the spiral turns the ball about its own long axis
+      else if (wr > 1e-3) { QS.setFromAxisAngle(AX.multiplyScalar(1 / wr), seen * dt); ballMesh.quaternion.premultiply(QS); }
+      if (b.t >= b.sim.t) { trail.visible = false; b.state = 'returning'; b.ret = { from: b.p.clone(), t: 0 }; if (!b.result) { game.streak = 0; game.marks[game.shots - 1] = 'miss'; ui.miss(game); liveBoard(); fx.setLevel(0); SND.crowd(0); } }
     } else if (b.state === 'returning') {
       // down to the cage floor, roll to the lip, then back to the hands, the way the cage brings it back
       const r = b.ret; r.t += dt; const T = c.lane ? 2.4 : 1.8, u = Math.min(1, r.t / T);
@@ -399,16 +438,18 @@ export async function start(host, ui) {
     enterCage, leaveCage, setVenue(k) { setVenue(k); if (game.mode === 'hub') flyTo(hubPos(), [0, 0.5, 1]); }, unlocked, VENUE_ORDER, CAGES, ORDER, VENUES, levelOf, xpFor, BALLS, SWEET, game,
     replay() { if (game.round === 'run') startRun(); else enterCage(game.cage, game.drill ? { drill: game.drill } : {}); }, saveProfile,
     poseAt(k, tm) { const a = athletes[k]; game.freeze = true; startMotion(a, () => {}); a.motion.t = Math.max(0, tm - 0.001); if (k === 'basketball') { a.idle.stop(); a.jump.play(); a.jump.time = 0.36 + tm; a.jump.weight = 1; }
-      const bp = stepAthlete(a, 0.001, true); if (bp) { ballMesh.visible = true; ballMesh.position.copy(bp); } return !!bp; },
-    look(pos, at) { camT = 1; ctl.enabled = false; cam.position.set(...pos); ctl.target.set(...at); cam.lookAt(ctl.target); },
+      const bp = stepAthlete(a, 0.001, true); const c = CAGES[k]; ballMesh.scale.set(c.ball.r, c.ball.r * (c.ball.egg ? 1.55 : 1), c.ball.r); ballMesh.material.map = ballSkin(k); ballMesh.material.needsUpdate = true;
+      if (bp) { ballMesh.visible = true; ballMesh.position.copy(bp); } else ballMesh.visible = false; return !!bp; },
+    hideRing(h) { if (ringRoot) ringRoot.visible = !h; },
+    look(pos, at) { camT = 1; ctl.enabled = false; ctl.autoRotate = false; ctl.enableDamping = false; ctl.minDistance = 0.1; ctl.maxPolarAngle = Math.PI; cam.position.set(...pos); ctl.target.set(...at); cam.lookAt(ctl.target); },
     athletes: () => athletes, boards: () => boards, fx, daylight,
     setLight(m) { game.profile.light = m; saveProfile(); daylight.setMode(m); }, setMuted,
     perfectTest() { fx.setLevel(3); const b = boards.boards[game.cage].g.position.clone(); return fx.perfect(game.indoor, game.indoor ? V3(CAGES[game.cage].start) : b); },
     simTest(k, i, power) {            // where the ball leaves his hand, and what that shot does, without playing it
       const c = CAGES[k], a = athletes && athletes[k]; let from = c.releaseV.clone();
-      if (a && k !== 'soccer') { const M = { basketball: 0.619, football: 0.559, tennis: 0.919, baseball: 0.859 }[k]; this.poseAt(k, M); if (a.releasePoint) from = a.releasePoint.clone(); }
+      if (a && k !== 'soccer') { const M = RELEASE[k] - 0.001; this.poseAt(k, M); if (a.releasePoint) from = a.releasePoint.clone(); }
       if (k === 'soccer') from = V3(c.start); game.freeze = false;
-      const t = c.targets[i], aim = t.c ? V3(t.c) : c.goalC.clone(), r = simulate(c, from, shotFor(c, from, aim, power, SWEET));
+      const t = c.targets[i], aim = t.c ? V3(t.c) : c.goalC.clone(), s = shotFor(c, from, aim, power, SWEET), r = simulate(c, from, s.v0, s.w);
       return { from: from.toArray().map(x => +x.toFixed(2)), pts: r.result ? r.result.pts : 0, end: r.end };
     },
     testShot(i, power) { const c = CAGES[game.cage]; const t = c.targets[i]; game.aim = t.c ? V3(t.c) : c.goalC.clone(); launch(power); } };

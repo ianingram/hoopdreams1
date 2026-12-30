@@ -18,3 +18,6 @@ model exported from the 3D Builds design, meshopt-compressed.
 - Ring run: five balls at every cage in turn on one clock, the streak carried from cage to cage, points plus a time bonus.
 - Challenges: a link (?ch=…) carries your name, the round and the score; your friend's round-over screen settles it.
 - Shared boards: `tools/scores-worker/worker.js` is a Cloudflare Worker ready to deploy; set BOARD_URL in game.js to switch the boards on.
+
+- Ball flight (`sim.js`): gravity, air drag per ball (mass, size, drag coefficient) and Magnus lift from spin — basketball backspin (~170 rpm, 52° release), soccer curl, football spiral (no swerve), serve topspin (~2,100 rpm), fastball backspin (~2,200 rpm). Shots are aimed with real flights; contacts with rim, board, rings and walls use friction that trades speed for spin. The HUD shows speed, arc and spin; the basketball shows its entry angle.
+- Motions (`athletes.js`): built as a kinetic chain — planted feet (leg IK), pelvis turn first, trunk after (separation), then shoulder, elbow, wrist. The soccer kick has a run-up from the left, a plant foot beside the ball, backswing and follow-through; the throw, serve and pitch stride and land. Bones are reset to the clip pose each frame so bends never pile up.
