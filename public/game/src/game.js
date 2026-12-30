@@ -20,6 +20,7 @@ import * as SND from './sound.js';
 import { makeFX } from './fx.js';
 import { makeDaylight } from './daylight.js';
 import { DRILLS, starsFor, totalStars, rankOf, drillName } from './drills.js';
+import { makeAvatar } from './avatar.js';
 const BALLS = 10;
 // the shared boards: the scores worker's address once it is set up (hoopdreams1/tools/scores-worker); empty keeps scores on the device only
 const BOARD_URL = '';
@@ -79,7 +80,7 @@ game.muted = !!game.profile.muted; SND.setMuted(game.muted);
 window.__game = game;
 
 export async function start(host, ui) {
-  let ringRoot = null; let boards = null;   // the LED boards on the cages, made once the ring has loaded
+  let ringRoot = null; let avatar = null; let boards = null;   // the LED boards on the cages, made once the ring has loaded
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2)); renderer.setSize(host.clientWidth, host.clientHeight);
   renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -122,6 +123,7 @@ export async function start(host, ui) {
     VENUES[k].build(ctx); game.venue = k; game.profile.venue = k; saveProfile(); game.indoor = ctx.indoor;
     daylight.venue({ base: look, sky, outdoor: !ctx.indoor, night: ctx.night, lamps: ctx.lamps, group: venueGroup, indoorGlow: ctx.glow }); SND.setVenue(k);
     fx.venue(ctx.indoor); game.glowMats = ctx.glow.map(m => m.material);
+    if (avatar) avatar.setBounds({ park: { r: 33 }, mall: { r: 34 }, ship: { x: 30, z: 66 }, city: { r: 29.5 } }[k] || { r: 30 });
     if (boards && game.mode === 'hub') boards.hub(game.profile.best, VENUES[k].name);
     if (game.mode === 'hub' && ui.venues) ui.venues(game);
   }
@@ -129,12 +131,13 @@ export async function start(host, ui) {
 
   const cam = new THREE.PerspectiveCamera(50, host.clientWidth / host.clientHeight, 0.1, 900);
   const ctl = new OrbitControls(cam, renderer.domElement);
-  Object.assign(ctl, { enableDamping: true, dampingFactor: 0.08, maxPolarAngle: Math.PI * 0.47, minDistance: 8, maxDistance: 90, enablePan: false });
+  Object.assign(ctl, { enableDamping: true, dampingFactor: 0.08, maxPolarAngle: Math.PI * 0.47, minDistance: 3.5, maxDistance: 90, enablePan: false });
   const hubPos = () => { const h = (venueCam && venueCam.hub) || [9, 17, -29]; if (cam.aspect >= 1) return h; return (venueCam && venueCam.phone) || [h[0] * 1.4, h[1] * 2.1, h[2] * 1.4]; };
   cam.position.set(...hubPos()); ctl.target.set(0, 0.5, 1);
 
   // the ring itself, from the model
-  const [buf, pbuf] = await Promise.all([fetch('ring.glb').then(r => r.arrayBuffer()), fetch('player.glb').then(r => r.ok ? r.arrayBuffer() : null).catch(() => null)]);
+  const [buf, pbuf, moves] = await Promise.all([fetch('ring.glb').then(r => r.arrayBuffer()), fetch('player.glb').then(r => r.ok ? r.arrayBuffer() : null).catch(() => null),
+    fetch('moves.json').then(r => r.ok ? r.json() : null).catch(() => null)]);
   const loader = new GLTFLoader(); loader.setMeshoptDecoder(MeshoptDecoder);
   const gl = await loader.parseAsync(buf, '');
   const colliders = [];
@@ -147,6 +150,7 @@ export async function start(host, ui) {
   let athletes = null;
   if (pbuf) try {
     const pg = await loader.parseAsync(pbuf, ''); athletes = makeAthletes(scene, pg, CAGES, ORDER);
+    if (moves) try { avatar = makeAvatar(scene, pg, moves, CAGES, ORDER, gl.scene, Object.values(athletes).map(x => x.base)); } catch (e) { console.warn('[game] avatar did not load', e); avatar = null; }
     gl.scene.traverse(o => { if (o.isMesh && /__(player|racket)$/.test(o.name)) o.visible = false; });
   } catch (e) { console.warn('[game] players did not load', e); athletes = null; }
 
@@ -221,7 +225,7 @@ export async function start(host, ui) {
   function enterCage(k, opt = {}) {
     undoBack(); if (opt.drill && opt.drill.back) stepBack(k, opt.drill.back);
     const keep = !!opt.run && game.run && game.run.i > 0;
-    const c = CAGES[k]; game.mode = 'cage'; game.cage = k; game.shots = 0; game.score = 0; if (!keep) game.streak = 0; game.feed = []; game.marks = [];
+    const c = CAGES[k]; game.mode = 'cage'; game.cage = k; game.lastCage = k; game.shots = 0; game.score = 0; if (!keep) game.streak = 0; game.feed = []; game.marks = [];
     game.balls = opt.balls || BALLS; game.drill = opt.drill || null; game.round = opt.run ? 'run' : opt.drill ? 'drill' : 'play'; game.hits = 0; game.maxStreak = 0; if (!opt.run) game.run = null;
     ctl.enabled = false; const [p, at] = cageView(c); flyTo(p, at);
     glows.clear();
@@ -236,7 +240,13 @@ export async function start(host, ui) {
   function leaveCage() {
     game.mode = 'hub'; game.cage = null; ballMesh.visible = false; mark.visible = false; glows.clear(); fx.endShow(); fx.setCage(null); clearTimeout(game.endTimer); clearTimeout(game.nextTimer); SND.crowd(0);
     undoBack(); game.run = null; game.drill = null; game.round = 'play'; game.clock = null; game.streak = 0;
-    flyTo(hubPos(), [0, 0.5, 1]); setTimeout(() => { ctl.enabled = true; }, 1200); ui.hub(game); boards.hub(game.profile.best, VENUES[game.venue].name);
+    const was = game.lastCage && CAGES[game.lastCage];
+    if (avatar && was) {                     // he steps out of the cage, facing back into the ring, the camera over his shoulder
+      const p = V3(was.start).addScaledVector(was.f, -2.6); p.y = 0; avatar.place(p, Math.atan2(was.f.x, was.f.z));
+      const cp = p.clone().addScaledVector(was.f, -5.5).add(new THREE.Vector3(0, 3.0, 0)); flyTo(cp.toArray(), [p.x + was.f.x * 2, 1.4, p.z + was.f.z * 2]);
+      if (game.celebrate) { avatar.celebrate(); game.celebrate = false; }
+    } else flyTo(hubPos(), [0, 0.5, 1]);
+    setTimeout(() => { ctl.enabled = true; }, 1200); ui.hub(game); boards.hub(game.profile.best, VENUES[game.venue].name);
   }
   function resetBall() {
     const c = CAGES[game.cage]; ballMesh.material.color.set(c.ball.color);
@@ -259,7 +269,7 @@ export async function start(host, ui) {
     if (game.round === 'run') return runNext();
     if (game.round === 'drill') return drillOver();
     const c = CAGES[game.cage], k = game.cage, p = game.profile;
-    const best = p.best[k] || 0, isBest = game.score > best; if (isBest) p.best[k] = game.score;
+    const best = p.best[k] || 0, isBest = game.score > best; if (isBest) p.best[k] = game.score; if ((isBest && game.score > 0) || game.maxStreak >= 5) game.celebrate = true;
     const vb = (p.bestV[game.venue] = p.bestV[game.venue] || {}), venueBest = game.score > (vb[k] || 0); if (venueBest) vb[k] = game.score;
     p.log.unshift({ k, v: game.venue, s: game.score, at: Date.now() }); p.log.length = Math.min(p.log.length, 40);
     const before = levelOf(p.xp); const xp = 10 + game.score * 3; p.xp += xp; p.rounds++; saveProfile(); if (levelOf(p.xp) > before) SND.play('levelUp');
@@ -382,6 +392,49 @@ export async function start(host, ui) {
     game.charging = true; game.chargeT = 0; el.setPointerCapture(e.pointerId);
   });
   el.addEventListener('pointerup', () => { if (!game.charging) return; game.charging = false; launch(game.charge); ui.meter(null); });
+  /* ---- on foot: keys and, on a touch screen, a thumb stick on the left of the screen */
+  const keys = new Set(), stick = { x: 0, y: 0 };
+  addEventListener('keydown', e => { if (e.target && /INPUT|TEXTAREA/.test(e.target.tagName)) return; keys.add(e.code);
+    if (game.mode === 'hub' && avatar) { if (e.code === 'Space') { avatar.jump(); e.preventDefault(); } if ((e.code === 'KeyE' || e.code === 'Enter') && game.near) enterCage(game.near); }
+    if (/^Arrow/.test(e.code) && game.mode === 'hub') e.preventDefault(); });
+  addEventListener('keyup', e => keys.delete(e.code));
+  addEventListener('blur', () => keys.clear());
+  if (matchMedia('(pointer: coarse)').matches) {
+    const zone = document.createElement('div'), ring = document.createElement('div'), knob = document.createElement('div');
+    Object.assign(zone.style, { position: 'fixed', left: '0', bottom: '0', width: '50%', height: '55%', zIndex: '1', touchAction: 'none' });
+    const disc = (el, s, bg) => Object.assign(el.style, { position: 'fixed', width: s + 'px', height: s + 'px', borderRadius: '50%', background: bg, border: '2px solid rgba(255,255,255,.35)', pointerEvents: 'none', display: 'none', transform: 'translate(-50%,-50%)', zIndex: '1' });
+    disc(ring, 120, 'rgba(12,18,34,.35)'); disc(knob, 52, 'rgba(255,197,61,.75)');
+    host.after(zone); zone.after(ring); ring.after(knob); let id = null, ox = 0, oy = 0;
+    zone.addEventListener('pointerdown', e => { if (game.mode !== 'hub') return; id = e.pointerId; ox = e.clientX; oy = e.clientY; zone.setPointerCapture(id);
+      ring.style.display = knob.style.display = 'block'; ring.style.left = knob.style.left = ox + 'px'; ring.style.top = knob.style.top = oy + 'px'; SND.init(); });
+    zone.addEventListener('pointermove', e => { if (e.pointerId !== id) return; let dx = e.clientX - ox, dy = e.clientY - oy; const L = Math.hypot(dx, dy), M = 55; if (L > M) { dx *= M / L; dy *= M / L; }
+      stick.x = dx / M; stick.y = -dy / M; knob.style.left = ox + dx + 'px'; knob.style.top = oy + dy + 'px'; });
+    const up = e => { if (e.pointerId !== id) return; id = null; stick.x = stick.y = 0; ring.style.display = knob.style.display = 'none'; };
+    zone.addEventListener('pointerup', up); zone.addEventListener('pointercancel', up);
+    game.stickZone = zone;
+  }
+  const lastAv = new THREE.Vector3();
+  function walk(dt) {
+    if (!avatar) return;
+    const inHub = game.mode === 'hub';
+    if (game.stickZone) game.stickZone.style.display = inHub ? 'block' : 'none';
+    let x = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0), y = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
+    if (!inHub) x = y = 0; if (stick.x || stick.y) { x = stick.x; y = stick.y; }
+    const camYaw = Math.atan2(cam.position.x - ctl.target.x, cam.position.z - ctl.target.z), sprint = keys.has('ShiftLeft') || keys.has('ShiftRight') || Math.hypot(stick.x, stick.y) > 0.97;
+    lastAv.copy(avatar.state.pos);
+    const near = avatar.update(dt, { x, y }, camYaw, sprint, inHub);
+    if (!inHub) return;
+    // the camera comes along: moved by however far he moved, and drawn in to an over-the-shoulder distance while he walks
+    const moved = avatar.state.pos.clone().sub(lastAv); moved.y = 0;
+    if (camT >= 1) { cam.position.add(moved); ctl.target.add(moved);
+      const head = avatar.state.pos.clone().add(new THREE.Vector3(0, 1.3, 0)), k = Math.min(1, dt * 2.5), before = ctl.target.clone();
+      ctl.target.lerp(head, avatar.state.v > 0.2 ? k : k * 0.3); cam.position.add(ctl.target.clone().sub(before));
+      if (avatar.state.v > 0.3) { const off = cam.position.clone().sub(ctl.target), L = off.length(), want = THREE.MathUtils.clamp(L, 5, 10);
+        if (Math.abs(L - want) > 0.01) cam.position.copy(ctl.target).addScaledVector(off.normalize(), L + (want - L) * Math.min(1, dt * 1.5));
+        const lowest = 1.6; if (cam.position.y < lowest) cam.position.y = lowest; } }
+    if (near !== game.near) { game.near = near; if (ui.near) ui.near(near ? CAGES[near] : null); }
+  }
+
   addEventListener('keydown', e => {
     if (e.key === 'Escape' && game.mode === 'cage') leaveCage();
     SND.init(); if (e.key === 'm' || e.key === 'M') setMuted(!game.muted);
@@ -412,6 +465,7 @@ export async function start(host, ui) {
       const bp = stepAthlete(a, mine ? dt : dt * (game.mode === 'cage' ? 3 : 1), holding);
       if (mine && game.ball && holding && (bp || k === 'soccer')) { const p = bp || V3(CAGES[k].start); ballMesh.position.copy(p); game.ball.p = p.clone(); if (game.ball.state === 'ready') a.readyBall = p.clone(); } }
     frameNo++;
+    walk(dt);
     if (game.mode === 'cage') stepBall(dt);
     if (game.mode === 'cage' && game.clock && camT >= 1 && !game.charging && game.ball && game.ball.state === 'ready') { const before = Math.ceil(game.clock.left); game.clock.left -= dt;
       if (Math.ceil(game.clock.left) < before && game.clock.left > 0) SND.play('tick'); if (ui.clock) ui.clock(game.clock); if (game.clock.left <= 0) shotClock(); }
@@ -442,7 +496,7 @@ export async function start(host, ui) {
       if (bp) { ballMesh.visible = true; ballMesh.position.copy(bp); } else ballMesh.visible = false; return !!bp; },
     hideRing(h) { if (ringRoot) ringRoot.visible = !h; },
     look(pos, at) { camT = 1; ctl.enabled = false; ctl.autoRotate = false; ctl.enableDamping = false; ctl.minDistance = 0.1; ctl.maxPolarAngle = Math.PI; cam.position.set(...pos); ctl.target.set(...at); cam.lookAt(ctl.target); },
-    athletes: () => athletes, boards: () => boards, fx, daylight,
+    athletes: () => athletes, boards: () => boards, fx, daylight, avatar: () => avatar, keys, stick, playNear() { if (game.near) enterCage(game.near); },
     setLight(m) { game.profile.light = m; saveProfile(); daylight.setMode(m); }, setMuted,
     perfectTest() { fx.setLevel(3); const b = boards.boards[game.cage].g.position.clone(); return fx.perfect(game.indoor, game.indoor ? V3(CAGES[game.cage].start) : b); },
     simTest(k, i, power) {            // where the ball leaves his hand, and what that shot does, without playing it

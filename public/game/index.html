@@ -143,6 +143,11 @@
   #board .extra b { color:var(--gold); font-size:20px; margin-left:6px; }
   @media (max-width:640px) { #me .small { display:none; } #me .rank { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:52vw; } #me .modes .sbb { padding:5px 6px; font-size:10px; } }
   @media (max-width:640px) { #train .dr { grid-template-columns:1fr auto; } #train .dr .s { grid-column:1; } }
+  /* on foot: the prompt at a cage, and how to move */
+  #prompt { position:fixed; left:50%; bottom:200px; transform:translateX(-50%); z-index:3; background:rgba(232,116,42,.95); color:#fff; border:0; border-radius:14px; padding:12px 20px; font:800 16px system-ui; cursor:pointer; box-shadow:0 8px 24px rgba(0,0,0,.35); }
+  #prompt small { display:block; font:600 11px system-ui; opacity:.85; letter-spacing:.08em; text-transform:uppercase; margin-top:2px; }
+  #walkHint { color:var(--dim); font-size:12px; margin-top:6px; }
+  @media (max-width:640px) { #prompt { bottom:auto; top:58%; } #walkHint { display:none; } }
   #loading { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; flex-direction:column; gap:10px; background:#0d1628; }
   #loading h1 { margin:0; font:900 40px/1 system-ui; letter-spacing:.06em; }
   #loading h1 b { color:var(--orange); }
@@ -153,7 +158,7 @@
 <body>
 <div id="stage"></div>
 
-<div id="brand" class="panel"><h1>HOOP <b>DREAMS</b></h1><div class="sub">Five cages. Ten balls each. Beat your best.</div></div>
+<div id="brand" class="panel"><h1>HOOP <b>DREAMS</b></h1><div class="sub">Five cages. Ten balls each. Beat your best.</div><div id="walkHint">Walk: W A S D or arrows · Shift runs · Space jumps · E plays</div></div>
 <div id="me" class="panel"><div class="lv">Level 1</div><div class="bar"><i></i></div><div class="small"></div><div class="rank"></div><div class="modes"><button class="sbb run" id="runBtn" type="button">Ring run</button><button class="sbb" id="trBtn" type="button">Training</button><button class="sbb" id="sbBtn" type="button">Scoreboard</button></div></div>
 <div id="venue" class="panel"><div class="vt">Venue</div><div id="vlist"></div><div id="lightRow"><button data-l="live" type="button">Live</button><button data-l="day" type="button">Day</button><button data-l="dusk" type="button">Dusk</button><button data-l="night" type="button">Night</button></div></div>
 <div id="cages"></div>
@@ -164,6 +169,7 @@
 <div id="tip" class="panel hide"></div>
 <div id="meter" class="hide"><div class="zone"></div><div class="fill"></div><div class="tick"></div></div>
 <div id="toast"></div>
+<button id="prompt" class="hide" type="button"></button>
 <div id="hype"></div>
 <button id="snd" type="button">Sound on</button>
 
@@ -218,7 +224,7 @@ const ui = {
   },
   labels(project) { document.querySelectorAll('#labels .lab').forEach(d => { const q = project(d.dataset.k); if (!q) { d.style.display = 'none'; return; } d.style.display = ''; d.style.left = q[0] + 'px'; d.style.top = q[1] + 'px'; }); },
   enterCage(c, game) {
-    document.body.classList.add('incage');
+    document.body.classList.add('incage'); $('#prompt').classList.add('hide');
     ['#brand','#me','#venue','#cages','#labels','#over'].forEach(s => $(s).classList.add('hide'));
     ['#hud','#back','#tip'].forEach(s => $(s).classList.remove('hide'));
     $('#hud .k').textContent = 'Cage ' + c.key + ' · ' + c.name; $('#tip').textContent = c.tip + '  (Esc to leave)';
@@ -245,6 +251,8 @@ const ui = {
   },
   toast(t, s) { const el = $('#toast'); el.textContent = t; if (s) { const sm = document.createElement('small'); sm.textContent = s; el.appendChild(sm); }
     el.classList.add('on'); clearTimeout(this._tt); this._tt = setTimeout(() => el.classList.remove('on'), 1100); },
+  near(c) { const b = $('#prompt'); if (!c) { b.classList.add('hide'); return; } const touch = matchMedia('(pointer: coarse)').matches;
+    b.innerHTML = ''; b.append(document.createTextNode((touch ? 'Tap to play ' : 'Play ') + c.name)); const s = document.createElement('small'); s.textContent = touch ? 'or keep walking' : 'press E'; b.appendChild(s); b.classList.remove('hide'); },
   hype(l) { const el = $('#hype'); el.textContent = ['', 'HEATING UP', 'ON FIRE!', 'PERFECT 10!'][l] || ''; el.className = 'l' + l; void el.offsetWidth; el.classList.add('on'); },
   light(m) { document.querySelectorAll('#lightRow button').forEach(b => b.classList.toggle('on', b.dataset.l === m)); },
   muted(m) { const b = $('#snd'); b.textContent = m ? 'Sound off' : 'Sound on'; b.classList.toggle('off', m); },
@@ -295,6 +303,7 @@ const ui = {
   },
 };
 $('#back').onclick = () => G.leaveCage();
+$('#prompt').onclick = () => G.playNear();
 $('#runBtn').onclick = () => G.startRun();
 $('#trBtn').onclick = () => ui.training();
 $('#trClose').onclick = () => $('#train').classList.add('hide');
