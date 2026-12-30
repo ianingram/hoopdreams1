@@ -41,11 +41,15 @@ function park(ctx) {
     for (const sx of [-0.8, 0.8]) { const leg = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.45, 0.4), iron); leg.position.set(sx, 0.22, 0); b.add(leg); }
     b.position.set(x, 0, z); b.lookAt(0, 0, 0); b.traverse(o => { if (o.isMesh) o.castShadow = true; }); g.add(b);
     if (i % 2 === 0) { const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 4, 8), iron); lamp.position.set(Math.cos(a + 0.2) * 28.5, 2, Math.sin(a + 0.2) * 28.5); g.add(lamp);
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 8), new THREE.MeshStandardMaterial({ color: 0xfff2cc, emissive: 0x665533 })); head.position.set(lamp.position.x, 4.1, lamp.position.z); g.add(head); } }
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 8), new THREE.MeshStandardMaterial({ color: 0xfff2cc, emissive: 0x665533 })); head.position.set(lamp.position.x, 4.1, lamp.position.z); g.add(head); ctx.lamps.push(head); } }
   // a skyline beyond the trees
-  const sk = new THREE.MeshStandardMaterial({ color: 0x9fb1c4, roughness: 1 });
+  // windows light up after dark
+  const win = canvasTex(64, 128, (q, w, h) => { q.fillStyle = '#000'; q.fillRect(0, 0, w, h); for (let y = 4; y < h; y += 8) for (let x = 3; x < w; x += 8) if (rnd() < 0.4) { q.fillStyle = rnd() < 0.8 ? '#ffd49a' : '#cfe6ff'; q.fillRect(x, y, 4, 4); } });
+  win.wrapS = win.wrapT = THREE.RepeatWrapping;
+  const sk = new THREE.MeshStandardMaterial({ color: 0x9fb1c4, roughness: 1, emissive: 0xffffff, emissiveMap: win, emissiveIntensity: 0 }); sk.userData.night = 1.4; ctx.lamps.push(sk);
   for (let i = 0; i < 40; i++) { const a = 2.2 + rnd() * 2.2, r = 260 + rnd() * 60, w = 12 + rnd() * 20, h = 30 + rnd() * 90;
-    const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, w), sk); b.position.set(Math.cos(a) * r, h / 2, Math.sin(a) * r); g.add(b); }
+    const geo = new THREE.BoxGeometry(w, h, w), uv = geo.attributes.uv; for (let j = 0; j < uv.count; j++) uv.setXY(j, uv.getX(j) * w / 8, uv.getY(j) * h / 16);
+    const b = new THREE.Mesh(geo, sk); b.position.set(Math.cos(a) * r, h / 2, Math.sin(a) * r); g.add(b); }
 }
 
 /* ---------------------------------------------------------------- the mall */
@@ -60,7 +64,7 @@ function shopFront(name, hue) {
   });
 }
 function mall(ctx) {
-  const g = ctx.group; ctx.sky(0x9cc6ec, 0xe6f0f7); ctx.light({ hemi: 1.15, hemiSky: 0xfff4e0, hemiGround: 0xb9a68a, sun: 1.6, sunPos: [10, 60, 8], fog: null, exposure: 1.05 });
+  const g = ctx.group; ctx.indoor = true; ctx.sky(0x9cc6ec, 0xe6f0f7); ctx.light({ hemi: 1.15, hemiSky: 0xfff4e0, hemiGround: 0xb9a68a, sun: 1.6, sunPos: [10, 60, 8], fog: null, exposure: 1.05 });
   ctx.ground(0xe9e2d6, canvasTex(512, 512, (q, w, h) => { q.fillStyle = '#ebe4d8'; q.fillRect(0, 0, w, h);
     for (let i = 0; i < 4000; i++) { q.fillStyle = `rgba(160,140,120,${rnd() * 0.08})`; q.fillRect(rnd() * w, rnd() * h, 3, 2); }
     q.strokeStyle = 'rgba(150,135,115,.6)'; q.lineWidth = 2; for (let k = 0; k <= w; k += 128) { q.beginPath(); q.moveTo(k, 0); q.lineTo(k, h); q.stroke(); q.beginPath(); q.moveTo(0, k); q.lineTo(w, k); q.stroke(); } }, [60, 60]), 0.35);
@@ -72,7 +76,7 @@ function mall(ctx) {
     const a = i / N * TAU, w = TAU * R / N - 0.8, x = Math.cos(a) * R, z = Math.sin(a) * R;
     for (const [lvl, y0] of [[0, 0], [1, H1 + 0.6]]) {
       const f = new THREE.Mesh(new THREE.PlaneGeometry(w, 4.8), new THREE.MeshStandardMaterial({ map: shopFront(SHOPS[(i * 2 + lvl) % SHOPS.length], (i * 47 + lvl * 120) % 360), emissive: 0xffffff, emissiveIntensity: 0.25, roughness: 0.6 }));
-      f.material.emissiveMap = f.material.map; f.position.set(x, y0 + 2.4, z); f.lookAt(0, y0 + 2.4, 0); g.add(f);
+      f.material.emissiveMap = f.material.map; f.position.set(x, y0 + 2.4, z); f.lookAt(0, y0 + 2.4, 0); g.add(f); ctx.glow.push(f);
     }
     const col = new THREE.Mesh(new THREE.BoxGeometry(0.7, roofY, 0.7), wallMat); const a2 = a + Math.PI / N; col.position.set(Math.cos(a2) * (R - 0.3), roofY / 2, Math.sin(a2) * (R - 0.3)); col.castShadow = true; g.add(col);
   }
@@ -157,9 +161,10 @@ function ship(ctx) {
   ctx.camShift = { hub: [30, 9, 38], phone: [22, 40, 28] };
 }
 
-/* ---------------------------------------------------------------- the future city at night */
+/* ---------------------------------------------------------------- the future city: hazy blue by day, neon at night */
 function city(ctx) {
-  const g = ctx.group; ctx.sky(0x060b1f, 0x1c2a58, 0x5b3d7a); ctx.light({ hemi: 0.55, hemiSky: 0x7a9cff, hemiGround: 0x1a1030, sun: 0.9, sunColor: 0xa9c4ff, sunPos: [30, 50, -20], fog: [0x1a2148, 120, 700], exposure: 1.1 });
+  const g = ctx.group; ctx.sky(0x4f86d0, 0xcfd9ec, 0xf2c9a8); ctx.light({ hemi: 1.05, hemiSky: 0xdfe8ff, hemiGround: 0x3a4260, sun: 2.0, sunColor: 0xfff0dc, sunPos: [30, 50, -20], fog: [0xb9c6dc, 140, 800], exposure: 1.0 });
+  ctx.night = { sky: [0x060b1f, 0x1c2a58, 0x5b3d7a], hemi: 0.55, hemiSky: 0x7a9cff, hemiGround: 0x1a1030, fog: 0x1a2148, exposure: 1.1 };
   ctx.ground(null);   // no ground: the slab stands on a platform over the city
   const PR = 31;
   const plat = new THREE.Mesh(new THREE.CylinderGeometry(PR, PR * 0.7, 6, 96), new THREE.MeshStandardMaterial({ color: 0x2a3348, roughness: 0.5, metalness: 0.4 })); plat.position.y = -3.02; plat.receiveShadow = true; g.add(plat);
@@ -198,17 +203,14 @@ function city(ctx) {
     const l = new THREE.Mesh(new THREE.SphereGeometry(0.35, 8, 6), i % 3 ? new THREE.MeshBasicMaterial({ color: 0x8fe8ff }) : lightM); l.position.x = -2.4; c.add(l);
     c.userData = { r: 60 + rnd() * 160, y: 15 + rnd() * 60, s: (0.03 + rnd() * 0.05) * (rnd() < 0.5 ? 1 : -1), a: rnd() * TAU }; g.add(c); crafts.push(c); }
   ctx.onUpdate((dt) => { for (const c of crafts) { const u = c.userData; u.a += u.s * dt; c.position.set(Math.cos(u.a) * u.r, u.y, Math.sin(u.a) * u.r); c.rotation.y = -u.a + (u.s > 0 ? -Math.PI / 2 : Math.PI / 2); } });
-  // stars
-  const sg = new THREE.BufferGeometry(), sp = []; for (let i = 0; i < 900; i++) { const a = rnd() * TAU, e = 0.15 + rnd() * 1.3, r = 850; sp.push(Math.cos(a) * Math.cos(e) * r, Math.sin(e) * r, Math.sin(a) * Math.cos(e) * r); }
-  sg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3)); g.add(new THREE.Points(sg, new THREE.PointsMaterial({ color: 0xffffff, size: 1.6, sizeAttenuation: false, fog: false })));
   ctx.camShift = { hub: [9, 15, -32] };
 }
 
 export const VENUES = {
-  park: { name: 'City park', level: 1, blurb: 'Sunny afternoon, families on the lawn', build: park },
+  park: { name: 'City park', level: 1, blurb: 'Families on the lawn, lamps along the walk', build: park },
   mall: { name: 'The mall', level: 2, blurb: 'The atrium, food court all round', build: mall },
   ship: { name: 'Cruise ship', level: 3, blurb: 'On the top deck, out at sea', build: ship },
-  city: { name: 'Future city', level: 4, blurb: 'A platform high above the city, at night', build: city },
+  city: { name: 'Future city', level: 4, blurb: 'A platform high above the city', build: city },
 };
 export const VENUE_ORDER = ['park', 'mall', 'ship', 'city'];
 export { skyDome };

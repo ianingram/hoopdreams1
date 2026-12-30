@@ -16,7 +16,13 @@ import { prepare, shotFor, simulate, IN, G } from './sim.js';
 import { makeAthletes, stepAthlete, startMotion } from './athletes.js';
 import { VENUES, VENUE_ORDER, skyDome } from './venues.js';
 import { makeBoards } from './scoreboards.js';
+import * as SND from './sound.js';
+import { makeFX } from './fx.js';
+import { makeDaylight } from './daylight.js';
+import { DRILLS, starsFor, totalStars, rankOf, drillName } from './drills.js';
 const BALLS = 10;
+// the shared boards: the scores worker's address once it is set up (hoopdreams1/tools/scores-worker); empty keeps scores on the device only
+const BOARD_URL = '';
 const V3 = a => new THREE.Vector3(...a);
 for (const k of ORDER) prepare(CAGES[k]);
 
@@ -47,28 +53,20 @@ function slab() {
   edge.position.y = -0.048; grp.add(edge); return grp;
 }
 
-/* ==== sound: short, procedural, quiet */
-let AC = null;
-function audio() { if (!AC) try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} return AC; }
-function blip(kind) {
-  const ac = audio(); if (!ac || game.muted) return; const t = ac.currentTime, o = ac.createGain(); o.connect(ac.destination);
-  const noise = (dur, f, q, vol) => { const b = ac.createBuffer(1, ac.sampleRate * dur, ac.sampleRate), d = b.getChannelData(0);
-    for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, 2);
-    const s = ac.createBufferSource(); s.buffer = b; const bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = f; bp.Q.value = q;
-    const g = ac.createGain(); g.gain.value = vol; s.connect(bp); bp.connect(g); g.connect(o); s.start(t); };
-  const tone = (f, dur, vol, type = 'sine', f2) => { const s = ac.createOscillator(), g = ac.createGain(); s.type = type; s.frequency.setValueAtTime(f, t);
-    if (f2) s.frequency.exponentialRampToValueAtTime(f2, t + dur); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur); s.connect(g); g.connect(o); s.start(t); s.stop(t + dur); };
-  if (kind === 'launch') noise(0.12, 900, 1.2, 0.25);
-  if (kind === 'score') { noise(0.35, 3200, 0.8, 0.18); tone(880, 0.25, 0.08); tone(1320, 0.35, 0.05); }
-  if (kind === 'clank') { tone(420, 0.35, 0.12, 'triangle', 300); tone(1260, 0.2, 0.05, 'triangle'); }
-  if (kind === 'thud') noise(0.18, 180, 0.7, 0.5);
-  if (kind === 'net') noise(0.3, 600, 0.6, 0.22);
+/* ==== sound lives in sound.js; the cage decides which sound each thing the ball does makes */
+function soundFor(c, kind, r) {
+  if (kind === 'clank') return 'rim';
+  if (kind === 'thud') return c.rim ? 'board' : c.board && c.board.c ? 'board' : 'thud';
+  if (kind === 'wall') return 'chain';
+  if (kind === 'net') return 'net';
+  if (kind === 'score') return c.rim ? 'swish' : c.lane ? 'pop' : 'net';
+  return null;
 }
 
 /* ==== the profile: best per cage, experience, level, venue; career and friends grow from this */
 const SAVE = 'hoopdreams.game.v1';
 // best: each cage's best anywhere; bestV: each venue's own bests; log: the last 40 rounds
-const freshProfile = () => ({ name: 'Player', xp: 0, rounds: 0, best: {}, bestV: {}, log: [], venue: 'park' });
+const freshProfile = () => ({ name: 'Player', xp: 0, rounds: 0, best: {}, bestV: {}, log: [], venue: 'park', light: 'live', muted: false, drills: {}, run: { best: 0, time: 0 } });
 function loadProfile() { try { return Object.assign(freshProfile(), JSON.parse(localStorage.getItem(SAVE) || '{}')); } catch (e) { return freshProfile(); } }
 function saveProfile() { try { localStorage.setItem(SAVE, JSON.stringify(game.profile)); } catch (e) {} }
 const levelOf = xp => Math.floor(Math.sqrt(xp / 60)) + 1;
@@ -76,7 +74,8 @@ const xpFor = lv => 60 * (lv - 1) * (lv - 1);
 
 /* ==== state */
 const game = { mode: 'hub', cage: null, shots: 0, score: 0, streak: 0, ball: null, charging: false, charge: 0, aim: null,
-  profile: loadProfile(), muted: false, feed: [] };
+  profile: loadProfile(), feed: [] };
+game.muted = !!game.profile.muted; SND.setMuted(game.muted);
 window.__game = game;
 
 export async function start(host, ui) {
@@ -93,17 +92,22 @@ export async function start(host, ui) {
   const groundMat = new THREE.MeshStandardMaterial({ color: 0x6f9a55, roughness: 1 });
   const ground = new THREE.Mesh(new THREE.CircleGeometry(390, 64), groundMat); ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
   const groundRect = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), groundMat); groundRect.rotation.x = -Math.PI / 2; groundRect.receiveShadow = true; groundRect.visible = false; scene.add(groundRect);
+  const daylight = makeDaylight({ scene, renderer, hemi, sun }); daylight.setMode(game.profile.light || 'live');
+  const flashEl = document.createElement('div'); Object.assign(flashEl.style, { position: 'fixed', inset: '0', background: '#eef4ff', opacity: '0', pointerEvents: 'none', zIndex: '2', mixBlendMode: 'screen' }); document.body.appendChild(flashEl);
+  const fx = makeFX({ scene, renderer, hemi, sun, overlay: flashEl, glowMats: () => game.glowMats || [] });
   /* ---- venues: each builds its own group round the slab and sets the sky, light and ground */
   let sky = null, venueGroup = null, venueUpdates = [], venueCam = null;
-  const unlocked = k => /[?&]all=1/.test(location.search) || levelOf(game.profile.xp) >= VENUES[k].level;
+  const unlocked = k => /[?&]all=1/.test(location.search) || game.forceVenue === k || levelOf(game.profile.xp) >= VENUES[k].level;
   function setVenue(k) {
     if (!VENUES[k] || !unlocked(k)) k = 'park';
     if (venueGroup) { scene.remove(venueGroup); venueGroup.traverse(o => { o.geometry && o.geometry.dispose(); }); }
     venueGroup = new THREE.Group(); scene.add(venueGroup); venueUpdates = []; venueCam = null;
+    const look = {};
     const ctx = {
       group: venueGroup,
-      sky(top, bottom, glow) { if (sky) scene.remove(sky); sky = skyDome(top, bottom, glow); scene.add(sky); },
-      light(o) { hemi.intensity = o.hemi; hemi.color.set(o.hemiSky || 0xffffff); hemi.groundColor.set(o.hemiGround || 0x8f8a80);
+      lamps: [], glow: [], indoor: false, night: null,
+      sky(top, bottom, glow) { if (sky) scene.remove(sky); sky = skyDome(top, bottom, glow); scene.add(sky); look.sky = [top, bottom, glow]; },
+      light(o) { Object.assign(look, o); hemi.intensity = o.hemi; hemi.color.set(o.hemiSky || 0xffffff); hemi.groundColor.set(o.hemiGround || 0x8f8a80);
         sun.intensity = o.sun; sun.color.set(o.sunColor || 0xffffff); sun.position.set(...(o.sunPos || [-22, 40, 26]));
         scene.fog = o.fog ? new THREE.Fog(o.fog[0], o.fog[1], o.fog[2]) : null; renderer.toneMappingExposure = o.exposure || 1; },
       ground(color, map, rough = 1, rect) {
@@ -115,7 +119,9 @@ export async function start(host, ui) {
       asset(name) { return name; },
       set camShift(v) { venueCam = v; },
     };
-    VENUES[k].build(ctx); game.venue = k; game.profile.venue = k; saveProfile();
+    VENUES[k].build(ctx); game.venue = k; game.profile.venue = k; saveProfile(); game.indoor = ctx.indoor;
+    daylight.venue({ base: look, sky, outdoor: !ctx.indoor, night: ctx.night, lamps: ctx.lamps, group: venueGroup, indoorGlow: ctx.glow }); SND.setVenue(k);
+    fx.venue(ctx.indoor); game.glowMats = ctx.glow.map(m => m.material);
     if (boards && game.mode === 'hub') boards.hub(game.profile.best, VENUES[k].name);
     if (game.mode === 'hub' && ui.venues) ui.venues(game);
   }
@@ -170,8 +176,20 @@ export async function start(host, ui) {
   boards.hub(game.profile.best, VENUES[game.venue].name);
 
   /* ---- rounds */
-  function enterCage(k) {
-    const c = CAGES[k]; game.mode = 'cage'; game.cage = k; game.shots = 0; game.score = 0; game.streak = 0; game.feed = []; game.marks = [];
+  /* a round: an ordinary ten balls, a leg of the ring run (five balls, the streak carried on), or a training drill */
+  let backed = null;
+  function stepBack(k, d) {                // the drill's step back: the player, the ball and the camera all move
+    undoBack(); const c = CAGES[k], off = c.f.clone().multiplyScalar(-d); backed = { k, start: c.start.slice(), rel: c.releaseV.clone(), off };
+    c.start = V3(c.start).add(off).toArray(); c.releaseV.add(off);
+    const a = athletes && athletes[k]; if (a) { a.base.add(off); a.root.position.copy(a.base); }
+  }
+  function undoBack() { if (!backed) return; const c = CAGES[backed.k]; c.start = backed.start; c.releaseV.copy(backed.rel);
+    const a = athletes && athletes[backed.k]; if (a) { a.base.sub(backed.off); a.root.position.copy(a.base); } backed = null; }
+  function enterCage(k, opt = {}) {
+    undoBack(); if (opt.drill && opt.drill.back) stepBack(k, opt.drill.back);
+    const keep = !!opt.run && game.run && game.run.i > 0;
+    const c = CAGES[k]; game.mode = 'cage'; game.cage = k; game.shots = 0; game.score = 0; if (!keep) game.streak = 0; game.feed = []; game.marks = [];
+    game.balls = opt.balls || BALLS; game.drill = opt.drill || null; game.round = opt.run ? 'run' : opt.drill ? 'drill' : 'play'; game.hits = 0; game.maxStreak = 0; if (!opt.run) game.run = null;
     ctl.enabled = false; const [p, at] = cageView(c); flyTo(p, at);
     glows.clear();
     for (const t of c.targets) {
@@ -180,24 +198,71 @@ export async function start(host, ui) {
       if (t.kind === 'zone') { const g = new THREE.Mesh(new THREE.PlaneGeometry(t.w, t.h), new THREE.MeshBasicMaterial({ color: 0x4fe0ff, transparent: true, opacity: 0.22, side: THREE.DoubleSide }));
         g.position.copy(V3(t.c)); g.lookAt(V3(t.c).add(c.planeN)); glows.add(g); t.glow = g; }
     }
-    resetBall(); ui.enterCage(c, game); liveBoard();
+    fx.setCage(c); fx.setLevel(levelFor(game.streak)); resetBall(); ui.enterCage(c, game); liveBoard(); SND.crowd(levelFor(game.streak));
   }
   function leaveCage() {
-    game.mode = 'hub'; game.cage = null; ballMesh.visible = false; mark.visible = false; glows.clear();
+    game.mode = 'hub'; game.cage = null; ballMesh.visible = false; mark.visible = false; glows.clear(); fx.endShow(); fx.setCage(null); clearTimeout(game.endTimer); clearTimeout(game.nextTimer); SND.crowd(0);
+    undoBack(); game.run = null; game.drill = null; game.round = 'play'; game.clock = null; game.streak = 0;
     flyTo(hubPos(), [0, 0.5, 1]); setTimeout(() => { ctl.enabled = true; }, 1200); ui.hub(game); boards.hub(game.profile.best, VENUES[game.venue].name);
   }
   function resetBall() {
     const c = CAGES[game.cage]; ballMesh.material.color.set(c.ball.color);
     ballMesh.scale.set(c.ball.r, c.ball.r * (c.ball.egg ? 1.55 : 1), c.ball.r); ballMesh.position.copy(V3(c.start)); ballMesh.visible = true;
     ballMesh.rotation.set(0, 0, 0); game.ball = { state: 'ready', p: V3(c.start), t: 0, result: null };
+    // drills: which target counts this ball, and the shot clock
+    const d = game.drill; game.called = null;
+    if (d && d.type === 'call' && c.targets.length > 1) { game.called = c.targets[Math.floor(Math.random() * c.targets.length)];
+      for (const t of c.targets) if (t.glow) t.glow.material.opacity = t === game.called ? 1 : 0.12; }
+    game.clock = d && d.clock ? { left: d.clock, of: d.clock } : null; if (ui.clock) ui.clock(game.clock);
+  }
+  function shotClock() {                     // time ran out: the ball is gone, counted as a miss
+    if (!game.clock || game.ball.state !== 'ready') return; game.clock = null; SND.play('buzzer'); ui.toast('Shot clock!');
+    game.shots++; game.streak = 0; game.marks[game.shots - 1] = 'miss'; ui.miss(game); liveBoard(); fx.setLevel(0); SND.crowd(0); if (ui.clock) ui.clock(null);
+    if (game.shots >= game.balls) { game.ball = null; ballMesh.visible = false; endRound(); } else resetBall();
   }
   function endRound() {
+    if (fx.busy) { clearTimeout(game.endTimer); game.endTimer = setTimeout(endRound, 400); return; }
+    if (game.round === 'run') return runNext();
+    if (game.round === 'drill') return drillOver();
     const c = CAGES[game.cage], k = game.cage, p = game.profile;
     const best = p.best[k] || 0, isBest = game.score > best; if (isBest) p.best[k] = game.score;
     const vb = (p.bestV[game.venue] = p.bestV[game.venue] || {}), venueBest = game.score > (vb[k] || 0); if (venueBest) vb[k] = game.score;
     p.log.unshift({ k, v: game.venue, s: game.score, at: Date.now() }); p.log.length = Math.min(p.log.length, 40);
-    const before = levelOf(p.xp); const xp = 10 + game.score * 3; p.xp += xp; p.rounds++; saveProfile();
-    ui.roundOver({ cage: c, score: game.score, best: Math.max(best, game.score), isBest, xp, levelUp: levelOf(p.xp) > before, level: levelOf(p.xp) });
+    const before = levelOf(p.xp); const xp = 10 + game.score * 3; p.xp += xp; p.rounds++; saveProfile(); if (levelOf(p.xp) > before) SND.play('levelUp');
+    ui.roundOver({ cage: c, score: game.score, best: Math.max(best, game.score), isBest, xp, levelUp: levelOf(p.xp) > before, level: levelOf(p.xp), challenge: settle('play', k, game.score) });
+  }
+  function drillOver() {
+    const c = CAGES[game.cage], k = game.cage, p = game.profile, d = game.drill;
+    const value = d.type === 'score' ? game.score : d.type === 'call' ? game.hits : game.maxStreak, stars = starsFor(d, value);
+    const rec = ((p.drills[k] = p.drills[k] || {})[d.id] = p.drills[k][d.id] || { stars: 0, best: 0 }), better = value > rec.best, gained = Math.max(0, stars - rec.stars);
+    const rankBefore = rankOf(totalStars(p)).name; rec.best = Math.max(rec.best, value); rec.stars = Math.max(rec.stars, stars);
+    const before = levelOf(p.xp), xp = 10 + value * 2 + gained * 15; p.xp += xp; p.rounds++;
+    p.log.unshift({ k, v: game.venue, s: value, at: Date.now(), d: d.id }); p.log.length = Math.min(p.log.length, 40); saveProfile();
+    const rankNow = rankOf(totalStars(p)).name; if (levelOf(p.xp) > before) SND.play('levelUp');
+    ui.drillOver({ cage: c, drill: d, name: drillName(d, k), value, stars, bestStars: rec.stars, best: rec.best, newBest: better, xp, rank: rankNow, rankUp: rankNow !== rankBefore,
+      levelUp: levelOf(p.xp) > before, level: levelOf(p.xp), unit: d.type === 'score' ? 'points' : d.type === 'call' ? 'hits' : 'in a row', challenge: settle(d.id, k, value) });
+  }
+  /* ---- the ring run: five balls at each cage in turn, against the clock; the streak carries from cage to cage */
+  function startRun() { game.run = { i: 0, total: 0, t0: null, scores: [] }; game.streak = 0; enterCage(ORDER[0], { balls: 5, run: true }); }
+  function runNext() {
+    const r = game.run; r.total += game.score; r.scores.push({ k: game.cage, s: game.score }); r.i++;
+    if (r.i < ORDER.length) { const n = ORDER[r.i]; ui.toast('Next: ' + CAGES[n].name, 'Total ' + r.total); game.nextTimer = setTimeout(() => enterCage(n, { balls: 5, run: true }), 1500); return; }
+    const time = (performance.now() - (r.t0 || performance.now())) / 1000, bonus = Math.max(0, Math.round((240 - time) / 4)), total = r.total + bonus, p = game.profile;
+    const isBest = total > (p.run.best || 0); if (isBest) { p.run.best = total; p.run.time = time; }
+    p.log.unshift({ k: 'run', v: game.venue, s: total, at: Date.now() }); p.log.length = Math.min(p.log.length, 40);
+    const before = levelOf(p.xp), xp = 25 + r.total * 2; p.xp += xp; p.rounds++; saveProfile(); if (levelOf(p.xp) > before) SND.play('levelUp');
+    ui.runOver({ points: r.total, time, bonus, total, best: p.run.best, isBest, scores: r.scores, xp, levelUp: levelOf(p.xp) > before, level: levelOf(p.xp), challenge: settle('run', 'run', total) });
+  }
+  /* ---- challenges: a link carries a friend's name and score; finishing the same round settles it */
+  function post(mode, k, s) {               // to the shared board, when there is one and the player has a name
+    const n = game.profile.name; if (!BOARD_URL || !n || n === 'Player') return;
+    const board = mode === 'run' ? 'run:' + game.venue : mode + ':' + k + ':' + game.venue;
+    fetch(BOARD_URL + '/score', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ board, name: n, score: s }) }).catch(() => {});
+  }
+  function settle(mode, k, mine) {
+    post(mode, k, mine);
+    const ch = game.challenge; if (!ch || ch.m !== mode || (mode !== 'run' && ch.k !== k)) return null;
+    game.challenge = null; return { name: ch.n, theirs: ch.s, mine, won: mine > ch.s, tie: mine === ch.s };
   }
 
   /* ---- aiming: the pointer is cast onto the cage's target wall */
@@ -220,7 +285,7 @@ export async function start(host, ui) {
     const aim = game.aim.clone().addScaledVector(c.s, (Math.random() - 0.5) * 2 * wobble).add(new THREE.Vector3(0, (Math.random() - 0.5) * 2 * wobble, 0));
     const go = from => { from = from ? from.clone() : c.releaseV.clone(); if (c.lane === undefined && !c.rim && !from) from = c.releaseV.clone();
       const sim = simulate(c, from, shotFor(c, from, aim, power, SWEET)); b.sim = sim; b.t = 0; b.ev = 0; b.result = sim.result; b.state = 'flying'; };
-    game.shots++; mark.visible = false; ui.shot(game); liveBoard();
+    game.shots++; mark.visible = false; game.clock = null; if (ui.clock) ui.clock(null); if (game.run && !game.run.t0) game.run.t0 = performance.now(); ui.shot(game); liveBoard();
     const ath = athletes && athletes[game.cage];
     if (ath) { b.state = 'winding'; startMotion(ath, p => go(game.cage === 'soccer' ? V3(c.start) : p)); }
     else { go(null); b.t = -0.14; }
@@ -234,14 +299,14 @@ export async function start(host, ui) {
     if (b.state === 'flying') {
       b.t += dt; const P = b.sim.path;
       if (b.t < 0) { const k = 1 + b.t / 0.14; ballMesh.position.lerpVectors(V3(c.start), c.releaseV, k); return; }      // the gather
-      if (b.ev === 0 && b.t >= 0) blip('launch');
-      while (b.ev < b.sim.events.length && b.sim.events[b.ev][0] <= b.t) { const [, kind, r] = b.sim.events[b.ev++]; if (kind === 'score') score(r); else if (kind !== 'wall') blip(kind); }
+      if (!b.launched && b.t >= 0) { SND.play('launch', { kick: c.key === '2' }); b.launched = true; }
+      while (b.ev < b.sim.events.length && b.sim.events[b.ev][0] <= b.t) { const [, kind, r] = b.sim.events[b.ev++]; const s = soundFor(c, kind, r); if (s) SND.play(s); if (kind === 'score') score(r); }
       let i = 0; while (i < P.length - 2 && P[i + 1][0] < b.t) i++;
       const p0 = P[i], p1 = P[Math.min(i + 1, P.length - 1)], u = p1[0] > p0[0] ? THREE.MathUtils.clamp((b.t - p0[0]) / (p1[0] - p0[0]), 0, 1) : 1;
       b.p = new THREE.Vector3(p0[1] + (p1[1] - p0[1]) * u, p0[2] + (p1[2] - p0[2]) * u, p0[3] + (p1[3] - p0[3]) * u);
       ballMesh.position.copy(b.p); ballMesh.rotation.x += dt * 9;
       if (c.ball.egg) { const d = new THREE.Vector3(p1[1] - p0[1], p1[2] - p0[2], p1[3] - p0[3]); if (d.lengthSq() > 1e-8) ballMesh.lookAt(b.p.clone().add(d)); ballMesh.rotateX(Math.PI / 2); }
-      if (b.t >= b.sim.t) { b.state = 'returning'; b.ret = { from: b.p.clone(), t: 0 }; if (!b.result) { game.streak = 0; game.marks[game.shots - 1] = 'miss'; ui.miss(game); liveBoard(); } }
+      if (b.t >= b.sim.t) { b.state = 'returning'; b.ret = { from: b.p.clone(), t: 0 }; if (!b.result) { game.streak = 0; game.marks[game.shots - 1] = 'miss'; ui.miss(game); liveBoard(); fx.setLevel(0); SND.crowd(0); } }
     } else if (b.state === 'returning') {
       // down to the cage floor, roll to the lip, then back to the hands, the way the cage brings it back
       const r = b.ret; r.t += dt; const T = c.lane ? 2.4 : 1.8, u = Math.min(1, r.t / T);
@@ -250,32 +315,44 @@ export async function start(host, ui) {
       if (u < 0.7) { const k = u / 0.7, e = k * k * (3 - 2 * k); p = r.from.clone().lerp(lipP, e); const rel = p.clone().sub(c.lipV), fy = Math.max(0, floorAt(c, rel.dot(c.f))) + c.ball.r; p.y = Math.max(fy, r.from.y + (fy - r.from.y) * Math.min(1, k * 4)); }
       else { const k = (u - 0.7) / 0.3; p = lipP.clone().lerp(st, k); p.y += Math.sin(k * Math.PI) * 0.35; }
       b.p = p; ballMesh.position.copy(p); ballMesh.rotation.x -= dt * 8; ballMesh.rotation.z = 0;
-      if (u >= 1) { if (game.shots >= BALLS) { game.ball = null; ballMesh.visible = false; endRound(); } else resetBall(); }
+      if (u >= 1) { if (game.shots >= game.balls) { game.ball = null; ballMesh.visible = false; endRound(); } else resetBall(); }
     }
   }
+  const levelFor = s => s >= 10 ? 3 : s >= 5 ? 2 : s >= 3 ? 1 : 0;
   function score(r) {
-    game.streak++; const bonus = game.streak >= 3 ? 1 : 0; game.score += r.pts + bonus; blip('score');
+    const c = CAGES[game.cage], d = game.drill;
+    if (d && d.type === 'call') {             // only the called target (a swish, the heart of the zone) counts
+      const ok = c.rim || c.lane ? r.pts === 3 : r.t === game.called;
+      if (!ok) { game.streak = 0; game.marks[game.shots - 1] = 'miss'; ui.miss(game); ui.toast(c.rim ? 'Off the rim' : c.lane ? 'Not the middle' : 'Wrong target'); liveBoard(); fx.setLevel(0); SND.crowd(0); game.ball.result = { pts: 0, wrong: true }; return; }
+    }
+    game.streak++; game.hits++; game.maxStreak = Math.max(game.maxStreak, game.streak); const bonus = game.streak >= 3 ? 1 : 0; game.score += r.pts + bonus;
+    const lv = levelFor(game.streak), stepped = lv > fx.level; fx.setLevel(lv); fx.hit(r); SND.play('score', lv); SND.crowd(lv, true);
+    if (stepped && ui.hype) ui.hype(lv);
+    if (game.streak === 10) { const b = boards.boards[game.cage].g.position.clone(); fx.perfect(game.indoor, game.indoor ? V3(CAGES[game.cage].start) : b); }
     if (r.t && r.t.glow) { r.t.glow.material.opacity = 1; setTimeout(() => r.t.glow && (r.t.glow.material.opacity = 0.55), 500); }
     ui.scored(game, r, bonus); game.marks[game.shots - 1] = 'hit'; liveBoard(); boards.flash(game.cage, '+' + (r.pts + bonus));
   }
-  function liveBoard() { if (boards && game.cage) boards.live(game.cage, game, BALLS, game.marks || []); }
+  function liveBoard() { if (boards && game.cage) boards.live(game.cage, game, game.balls || BALLS, game.marks || []); }
 
   /* ---- input: press to start charging where you point, let go to shoot */
   const el = renderer.domElement;
   el.addEventListener('pointermove', e => { if (game.mode !== 'cage') return; const a = aimAt(e.clientX, e.clientY); if (a) { game.aim = a; mark.position.copy(a); mark.lookAt(cam.position); mark.visible = game.ball && game.ball.state === 'ready'; } });
   el.addEventListener('pointerdown', e => {
-    audio(); if (game.mode !== 'cage' || !game.ball || game.ball.state !== 'ready' || camT < 1) return;
+    SND.init(); if (game.mode !== 'cage' || !game.ball || game.ball.state !== 'ready' || camT < 1) return;
     const a = aimAt(e.clientX, e.clientY); if (a) { game.aim = a; mark.position.copy(a); mark.visible = true; }
     game.charging = true; game.chargeT = 0; el.setPointerCapture(e.pointerId);
   });
   el.addEventListener('pointerup', () => { if (!game.charging) return; game.charging = false; launch(game.charge); ui.meter(null); });
   addEventListener('keydown', e => {
     if (e.key === 'Escape' && game.mode === 'cage') leaveCage();
-    if (e.key === 'm' || e.key === 'M') game.muted = !game.muted;
+    SND.init(); if (e.key === 'm' || e.key === 'M') setMuted(!game.muted);
     if (game.mode === 'hub') { const k = ORDER.find(k => CAGES[k].key === e.key); if (k) enterCage(k); }
     if (game.mode === 'cage' && e.code === 'Space' && !e.repeat && game.ball && game.ball.state === 'ready' && camT >= 1) { if (!game.aim) game.aim = CAGES[game.cage].targets[0].c ? V3(CAGES[game.cage].targets[0].c) : CAGES[game.cage].goalC.clone(); game.charging = true; game.chargeT = 0; e.preventDefault(); }
   });
   addEventListener('keyup', e => { if (e.code === 'Space' && game.charging) { game.charging = false; launch(game.charge); ui.meter(null); } });
+
+  function setMuted(m) { game.muted = m; game.profile.muted = m; SND.setMuted(m); saveProfile(); if (ui.muted) ui.muted(m); }
+  addEventListener('pointerdown', () => SND.init(), { capture: true });
 
   /* ---- labels over each cage in the hub */
   const tops = {}; for (const k of ORDER) tops[k] = V3(CAGES[k].start).setY(2.6);
@@ -284,10 +361,11 @@ export async function start(host, ui) {
   let last = performance.now(), frameNo = 0;
   addEventListener('resize', () => { renderer.setSize(host.clientWidth, host.clientHeight); cam.aspect = host.clientWidth / host.clientHeight; cam.updateProjectionMatrix(); });
   renderer.setAnimationLoop(() => {
-    const now = performance.now(), dt = Math.min(0.05, (now - last) / 1000); last = now;
+    const now = performance.now(), dt = Math.min(0.05, (now - last) / 1000) * (game.speed || 1); last = now;
     if (camT < 1) { camT = Math.min(1, camT + dt / camDur); const e = camT * camT * (3 - 2 * camT); cam.position.lerpVectors(camFrom.p, camTo.p, e); ctl.target.lerpVectors(camFrom.t, camTo.t, e); cam.lookAt(ctl.target); }
     else if (game.mode === 'hub') ctl.update(); else cam.lookAt(ctl.target);
     for (const fn of venueUpdates) fn(dt, now / 1000);
+    fx.update(dt, now / 1000); daylight.update(dt, fx.dark); SND.ambientTick(dt, daylight.now.day);
     if (game.charging) { game.chargeT += dt; const ph = (game.chargeT / 1.1) % 2; game.charge = ph < 1 ? ph : 2 - ph; ui.meter(game.charge, SWEET); }
     if (athletes && !game.freeze) for (const k of ORDER) { const a = athletes[k], mine = game.mode === 'cage' && game.cage === k;
       if (!mine && game.mode === 'cage' && (frameNo + ORDER.indexOf(k)) % 3) continue;           // the others idle at a third of the rate
@@ -296,16 +374,36 @@ export async function start(host, ui) {
       if (mine && game.ball && holding && (bp || k === 'soccer')) { const p = bp || V3(CAGES[k].start); ballMesh.position.copy(p); game.ball.p = p.clone(); if (game.ball.state === 'ready') a.readyBall = p.clone(); } }
     frameNo++;
     if (game.mode === 'cage') stepBall(dt);
+    if (game.mode === 'cage' && game.clock && camT >= 1 && !game.charging && game.ball && game.ball.state === 'ready') { const before = Math.ceil(game.clock.left); game.clock.left -= dt;
+      if (Math.ceil(game.clock.left) < before && game.clock.left > 0) SND.play('tick'); if (ui.clock) ui.clock(game.clock); if (game.clock.left <= 0) shotClock(); }
+    if (game.run && ui.runTick && frameNo % 6 === 0) ui.runTick(game.run, game.run.t0 ? (now - game.run.t0) / 1000 : 0, game);
     if (game.mode === 'hub') ui.labels(k => { const q = tops[k].clone().project(cam); return q.z > 1 ? null : [(q.x + 1) / 2 * host.clientWidth, (1 - q.y) / 2 * host.clientHeight]; });
     renderer.render(scene, cam);
   });
 
-  return { enterCage, leaveCage, setVenue(k) { setVenue(k); if (game.mode === 'hub') flyTo(hubPos(), [0, 0.5, 1]); }, unlocked, VENUE_ORDER, CAGES, ORDER, VENUES, levelOf, xpFor, BALLS, SWEET, game,
-    replay() { enterCage(game.cage); }, saveProfile,
+  // a challenge in the address: ?ch= a short code with the friend's name, the round and the score to beat
+  try { const m = location.search.match(/[?&]ch=([^&]+)/); if (m) { const o = JSON.parse(decodeURIComponent(escape(atob(decodeURIComponent(m[1]).replace(/-/g, '+').replace(/_/g, '/'))))); if (o && o.s >= 0 && o.k && o.m) game.challenge = { n: String(o.n || 'A friend').slice(0, 24), k: o.k, v: o.v, s: +o.s, m: o.m }; } } catch (e) {}
+  function challengeLink(mode, k, s) {
+    const o = { n: game.profile.name || 'A friend', k, v: game.venue, s, m: mode }, code = btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    return location.origin + location.pathname + '?ch=' + code;
+  }
+  function takeChallenge() {
+    const ch = game.challenge; if (!ch) return; if (ch.v && VENUES[ch.v]) { game.forceVenue = ch.v; setVenue(ch.v); }
+    if (ch.m === 'run') return startRun();
+    const d = DRILLS.find(x => x.id === ch.m); if (CAGES[ch.k]) enterCage(ch.k, d ? { drill: d } : {});
+  }
+  async function top(mode, k, v) { if (!BOARD_URL) return null; const board = mode === 'run' ? 'run:' + v : mode + ':' + k + ':' + v;
+    try { const r = await fetch(BOARD_URL + '/top?board=' + encodeURIComponent(board)); return r.ok ? (await r.json()).top : null; } catch (e) { return null; } }
+  return { online: !!BOARD_URL, top, startRun, DRILLS, drill(k, id) { const d = DRILLS.find(x => x.id === id); if (d) enterCage(k, { drill: d }); }, totalStars: () => totalStars(game.profile), rankOf,
+    challengeLink, takeChallenge, setName(n) { game.profile.name = String(n || '').trim().slice(0, 24) || 'Player'; saveProfile(); },
+    enterCage, leaveCage, setVenue(k) { setVenue(k); if (game.mode === 'hub') flyTo(hubPos(), [0, 0.5, 1]); }, unlocked, VENUE_ORDER, CAGES, ORDER, VENUES, levelOf, xpFor, BALLS, SWEET, game,
+    replay() { if (game.round === 'run') startRun(); else enterCage(game.cage, game.drill ? { drill: game.drill } : {}); }, saveProfile,
     poseAt(k, tm) { const a = athletes[k]; game.freeze = true; startMotion(a, () => {}); a.motion.t = Math.max(0, tm - 0.001); if (k === 'basketball') { a.idle.stop(); a.jump.play(); a.jump.time = 0.36 + tm; a.jump.weight = 1; }
       const bp = stepAthlete(a, 0.001, true); if (bp) { ballMesh.visible = true; ballMesh.position.copy(bp); } return !!bp; },
     look(pos, at) { camT = 1; ctl.enabled = false; cam.position.set(...pos); ctl.target.set(...at); cam.lookAt(ctl.target); },
-    athletes: () => athletes, boards: () => boards,
+    athletes: () => athletes, boards: () => boards, fx, daylight,
+    setLight(m) { game.profile.light = m; saveProfile(); daylight.setMode(m); }, setMuted,
+    perfectTest() { fx.setLevel(3); const b = boards.boards[game.cage].g.position.clone(); return fx.perfect(game.indoor, game.indoor ? V3(CAGES[game.cage].start) : b); },
     simTest(k, i, power) {            // where the ball leaves his hand, and what that shot does, without playing it
       const c = CAGES[k], a = athletes && athletes[k]; let from = c.releaseV.clone();
       if (a && k !== 'soccer') { const M = { basketball: 0.619, football: 0.559, tennis: 0.919, baseball: 0.859 }[k]; this.poseAt(k, M); if (a.releasePoint) from = a.releasePoint.clone(); }
