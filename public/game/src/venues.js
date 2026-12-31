@@ -38,7 +38,7 @@ function skyDome(top, bottom, glow) {
    where across it the painted sun stands */
 const AFTERNOON = { file: 'sky/afternoon.jpg', hz: 1 - 590 / 633, span: 633 / 4096 * TAU, sunU: 0.8 };   // the Cape's afternoon (Moon Racer cape-sky-afternoon.jpg)
 function paintedSky(ctx, o = AFTERNOON) { skyPaint(ctx.skyMesh(), ctx.asset(o.file), o); }
-function skyPaint(sky, url, o) { new THREE.TextureLoader().load(url, t => { t.colorSpace = THREE.SRGBColorSpace; t.wrapS = THREE.RepeatWrapping; t.anisotropy = 8;
+function skyPaint(sky, url, o) { new THREE.TextureLoader().load(url, t => { t.colorSpace = THREE.SRGBColorSpace; t.wrapS = THREE.RepeatWrapping; t.generateMipmaps = false; t.minFilter = THREE.LinearFilter;   /* no mips: where the band wraps they left a dashed hairline up the sky */
   const U = sky.material.uniforms; U.pt.value = t; U.pz.value = o.hz; U.ps.value = o.span; U.pu.value = o.sunU; U.pk.value = 1; }); }
 
 /* ---------------------------------------------------------------- the city park */

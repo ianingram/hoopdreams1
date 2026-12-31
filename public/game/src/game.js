@@ -501,6 +501,7 @@ export async function start(host, ui) {
         if (o.isMesh || o.isSprite || o.isPoints || o.isLine) { game._plate.push(o); o.visible = false; } }); }
       else { for (const o of game._plate || []) o.visible = true; game._plate = null; } },
     fov(v) { cam.fov = v; cam.updateProjectionMatrix(); },
+    pick(x, y) { const r = new THREE.Raycaster(); r.setFromCamera(new THREE.Vector2(x * 2 - 1, 1 - y * 2), cam); return r.intersectObjects(scene.children, true).slice(0, 4).map(h => ({ d: Math.round(h.distance), type: h.object.type, name: h.object.name, geo: h.object.geometry && h.object.geometry.type, mat: h.object.material && h.object.material.type, p: h.point.toArray().map(Math.round), plate: !!h.object.userData.plate })); },
     camInfo() { return { pos: cam.position.toArray(), dir: cam.getWorldDirection(new THREE.Vector3()).toArray(), fov: cam.fov, aspect: cam.aspect, w: renderer.domElement.width, h: renderer.domElement.height, pr: renderer.getPixelRatio(), cw: renderer.domElement.clientWidth, ch: renderer.domElement.clientHeight }; },
     /* the plate's distance pass: every pixel the distance from the camera, log-scaled 20 m to 20 km, 16 bits in red and green */
     plateDepth(on) { if (on) { game._pd = { bg: scene.background, fog: scene.fog, sky: sky && sky.visible }; if (sky) sky.visible = false; scene.fog = null; scene.background = new THREE.Color(0, 0, 0);
