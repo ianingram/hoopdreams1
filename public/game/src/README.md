@@ -40,3 +40,7 @@ The 3D Midtown is now painted. Eight plates rendered from the platform (G.plate,
 ## Painted skies (31 Dec 2026)
 
 Ian: "we can use some sky and cloud painting." The sky dome now holds a painted 360-degree sky: the Cape's afternoon from Moon Racer (sky/afternoon.jpg, cape-sky-afternoon.jpg). Its clouds keep their painted shapes, and the active sky relights them by the ratio of the sky now to the venue's own day sky at each height, so dusk sets them glowing red and orange and night leaves them faint under the stars. The band turns so that its painted sun sits where the real sun is (the daylight passes the sun's bearing to the dome as saz). It's laid over the park, the ship and the Future city. tools/sky/cloudlayer.py, an attempt to pull the clouds out of a painting on their own, is kept for later.
+
+## The active sky (31 Dec 2026)
+
+Ian: "we have the active sky where the sun goes down and the sky changes colors, we can use this here." Outdoor venues now use Moon Racer's active sky (SKY_KF from grounds.html). The zenith colour, the horizon colour and the glow round the sun all follow the sun's real height over New York, and the glow gathers toward the sun itself, gold and rose low in the west at sunset. There's a sun disc as well. The painted clouds are relit by it: near the setting sun they burn orange, and on the far side they go dusky blue. Night is the deep near-black of the KF table, with the stars.

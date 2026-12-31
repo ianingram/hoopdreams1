@@ -16,6 +16,14 @@ export function sunAt(date) {                // NOAA's short formulas: good to a
   const az = Math.atan2(-Math.sin(ha), Math.tan(dec) * Math.cos(LAT * RAD) - Math.sin(LAT * RAD) * Math.cos(ha));
   return { elev: elev / RAD, az };          // az: radians from north, clockwise
 }
+/* the active sky (Moon Racer's grounds.html, SKY_KF): by the sun's height in degrees, the zenith, the horizon, the glow
+   round the sun and how strong it is */
+const SKY_KF = [[-18, 0x010207, 0x03050c, 0x000000, 0], [-12, 0x030716, 0x0b1124, 0x2a1c30, .15], [-6, 0x0e1b40, 0x2c3558, 0x9a4e3a, .55],
+  [-2, 0x223a70, 0x6c6a80, 0xff7a3c, .95], [1, 0x345c9a, 0xb7a08e, 0xffa04c, 1.0], [6, 0x3a68aa, 0xc6c2b8, 0xffd08c, .5], [15, 0x2c5a9c, 0xc4d6e6, 0xfff0d0, .12]];
+function skyKF(h, i) { let a = SKY_KF[0], b = SKY_KF[SKY_KF.length - 1];
+  for (let j = 0; j < SKY_KF.length - 1; j++) if (h >= SKY_KF[j][0] && h <= SKY_KF[j + 1][0]) { a = SKY_KF[j]; b = SKY_KF[j + 1]; break; }
+  if (h < SKY_KF[0][0]) b = a; if (h > b[0]) a = b; const t = b[0] > a[0] ? (h - a[0]) / (b[0] - a[0]) : 0;
+  if (i === 4) return a[4] + (b[4] - a[4]) * t; return new THREE.Color(a[i]).lerp(new THREE.Color(b[i]), t); }
 // the three picked looks, as sun heights
 const PICK = { day: 38, dusk: 1.5, night: -18 };
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -44,6 +52,9 @@ export function makeDaylight({ scene, renderer, hemi, sun }) {
     sg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
     const m = new THREE.PointsMaterial({ color: 0xffffff, size: 1.5, sizeAttenuation: false, fog: false, transparent: true, opacity: 0 }); const p = new THREE.Points(sg, m); group.add(p); return m;
   }
+  function sunDisc(group) {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(16, 24, 16), new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false, transparent: true, opacity: 0, toneMapped: false })); group.add(m); return m;
+  }
   function moon(group) {
     const m = new THREE.Mesh(new THREE.SphereGeometry(14, 24, 16), new THREE.MeshBasicMaterial({ color: 0xf4f1e6, fog: false, transparent: true, opacity: 0 })); m.position.set(-300, 420, -520); group.add(m); return m;
   }
@@ -51,7 +62,7 @@ export function makeDaylight({ scene, renderer, hemi, sun }) {
   // a venue was just built: take its daylight look
   function venue(v) {
     base = v.base; sky = v.sky; outdoor = v.outdoor !== false; nightLook = v.night || null; lamps = v.lamps || []; dayFade = v.dayFade || []; dayTint = v.dayTint || []; floodScale = v.floodScale ?? 1;
-    extras = outdoor ? { masts: masts(v.group, v.masts !== false), stars: stars(v.group), moon: moon(v.group) } : { glow: v.indoorGlow || [] };
+    extras = outdoor ? { masts: masts(v.group, v.masts !== false), stars: stars(v.group), moon: moon(v.group), sun: sunDisc(v.group) } : { glow: v.indoorGlow || [] };
     if (!outdoor) extras.stars = null;
     apply(true);
   }
@@ -68,7 +79,12 @@ export function makeDaylight({ scene, renderer, hemi, sun }) {
     const top = C(n.sky[0]).lerp(C(base.sky[0]), day).lerp(C(0x3a4f90), warm * 0.55);
     const bot = C(n.sky[1]).lerp(C(base.sky[1]), day).lerp(C(0xffa064), warm * 0.85);
     const glow = C(n.sky[2]).lerp(C(base.sky[2] ?? base.sky[1]), day).lerp(C(0xff7a3c), warm);
-    if (sky) { sky.material.uniforms.a.value.copy(top); sky.material.uniforms.b.value.copy(bot); sky.material.uniforms.g.value.copy(glow); if (sky.material.uniforms.saz) sky.material.uniforms.saz.value = az; }
+    const U = sky && sky.material.uniforms, sdir = new THREE.Vector3(Math.sin(az) * Math.cos(elev * RAD), Math.sin(elev * RAD), -Math.cos(az) * Math.cos(elev * RAD));
+    if (U && outdoor && U.gk) {   // outdoors: the active sky, by the sun's real height and bearing
+      top.copy(skyKF(elev, 1)); bot.copy(skyKF(elev, 2)); glow.copy(skyKF(elev, 3));
+      U.a.value.copy(top); U.b.value.copy(bot); U.g.value.copy(glow); U.gk.value = skyKF(elev, 4); U.sd.value.copy(sdir); U.saz.value = az;
+      U.da.value.setHex(SKY_KF[6][1]); U.db.value.setHex(SKY_KF[6][2]);
+    } else if (U) { U.a.value.copy(top); U.b.value.copy(bot); U.g.value.copy(glow); if (U.gk) U.gk.value = 0; }
     if (!outdoor) {          // the mall: lit inside either way; the shops glow more at night
       hemiBase = base.hemi * (0.8 + 0.2 * day); sun.intensity = base.sun * (0.2 + 0.8 * day);
       for (const g of extras.glow) g.material.emissiveIntensity = (g.userData.e0 ?? (g.userData.e0 = g.material.emissiveIntensity)) * (1 + 1.2 * (1 - day));
@@ -83,6 +99,7 @@ export function makeDaylight({ scene, renderer, hemi, sun }) {
     renderer.toneMappingExposure = (n.exposure + ((base.exposure || 1) - n.exposure) * day);
     // stars, moon, floodlights and lamps as the light goes
     const dark = 1 - day; extras.stars.opacity = smooth(0.55, 0.95, dark); extras.moon.material.opacity = smooth(0.6, 1, dark);
+    if (extras.sun) { extras.sun.position.copy(sdir).multiplyScalar(850); extras.sun.material.opacity = smooth(-0.8, 0.2, elev); const r = smooth(0, 8, elev); extras.sun.material.color.setRGB(3.2, 1.9 + 1.1 * r, 1.0 + 1.6 * r); }
     for (const [m, d, n2, w] of dayTint) { m.color.copy(C(n2)).lerp(C(d), day); if (w != null) m.color.lerp(C(w), warm * 0.85); }   // a fourth colour: the low sun's
     for (const m of dayFade) { m.opacity = 0.42 + 0.58 * smooth(0.2, 0.8, dark); m.color.setScalar(0.85 + 0.15 * dark); }
     const flood = smooth(0.35, 0.8, dark); for (const s of extras.masts.lights) s.intensity = 110 * floodScale * flood; extras.masts.lens.color.set(flood > 0.05 ? 0xfff3d6 : 0x333333);

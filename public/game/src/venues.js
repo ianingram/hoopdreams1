@@ -12,20 +12,24 @@ const clearOfStrip = (x, z, pad = 4) => { // keep things off the pitching strip 
   const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / L2)), px = ax + dx * t, pz = az + dz * t; return Math.hypot(x - px, z - pz) > 5.35 + pad; };
 
 function skyDome(top, bottom, glow) {
-  /* (31 Dec) a painted sky can lie in the dome: its clouds keep their painted shapes, and the active sky relights them, each
-     colour taken by the ratio of the sky now to the venue's own day sky at that height; the band turns so its painted sun
-     stands where the real sun is */
+  /* (31 Dec, Ian: "we have the active sky where the sun goes down and the sky changes colors, we can use this here") The
+     active sky of Moon Racer's grounds: the zenith and horizon colours and the glow round the sun all follow the sun's
+     height (daylight.js, SKY_KF), the glow gathered toward the sun itself, gold and rose low in the west at sunset. A
+     painted sky can lie in the dome too: its clouds keep their painted shapes and the active sky relights them, each colour
+     by the ratio of the sky now to the day sky at that spot, so the clouds by the setting sun burn and those opposite go
+     grey-blue; the band turns so its painted sun stands where the real sun is. */
   const m = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false,
-    uniforms: { a: { value: new THREE.Color(top) }, b: { value: new THREE.Color(bottom) }, g: { value: new THREE.Color(glow || bottom) },
-      da: { value: new THREE.Color(top) }, db: { value: new THREE.Color(bottom) }, dg: { value: new THREE.Color(glow || bottom) },
+    uniforms: { a: { value: new THREE.Color(top) }, b: { value: new THREE.Color(bottom) }, g: { value: new THREE.Color(glow || bottom) }, gk: { value: 0 }, sd: { value: new THREE.Vector3(0, 1, 0) },
+      da: { value: new THREE.Color(top) }, db: { value: new THREE.Color(bottom) },
       pt: { value: null }, pk: { value: 0 }, pz: { value: 0.07 }, ps: { value: 0.97 }, pu: { value: 0 }, saz: { value: 0 } },
     vertexShader: 'varying vec3 p; void main(){ p = normalize(position); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }',
-    fragmentShader: `uniform vec3 a, b, g, da, db, dg; uniform sampler2D pt; uniform float pk, pz, ps, pu, saz; varying vec3 p;
-      vec3 grad(vec3 A, vec3 B, vec3 G, float h) { vec3 c = mix(B, A, pow(h, 0.55)); return mix(c, G, exp(-h * 9.) * 0.6); }
-      void main(){ float h = clamp(p.y, 0., 1.); vec3 c = grad(a, b, g, h);
-        if (pk > 0.0) { float el = asin(clamp(p.y, -1., 1.)), v = pz + el / ps;
+    fragmentShader: `uniform vec3 a, b, g, da, db, sd; uniform sampler2D pt; uniform float gk, pk, pz, ps, pu, saz; varying vec3 p;
+      vec3 grad(vec3 Z, vec3 H, float el) { return el > 0.0 ? mix(H, Z, pow(clamp(el / 1.4, 0.0, 1.0), 0.45)) : H * 0.85; }
+      void main(){ float el = asin(clamp(p.y, -1., 1.)); vec3 c = grad(a, b, el);
+        if (gk > 0.001) { float s = max(dot(p, sd), 0.0); c += g * gk * (pow(s, 7.0) * 0.8 + pow(s, 90.0) * 1.2) * (1.0 - smoothstep(0.0, 0.8, el)); }
+        if (pk > 0.0) { float v = pz + el / ps;
           if (v > 0.0 && v < 1.0) { float u = fract((atan(p.x, -p.z) - saz) / 6.2831853 + pu);
-            vec3 paint = texture2D(pt, vec2(u, v)).rgb, ratio = c / max(grad(da, db, dg, h), vec3(0.03));
+            vec3 paint = texture2D(pt, vec2(u, v)).rgb, ratio = c / max(grad(da, db, el), vec3(0.03));
             float k = pk * smoothstep(1.0, 0.8, v) * smoothstep(-0.02, 0.01, el); c = mix(c, paint * ratio, k); } }
         gl_FragColor = vec4(c, 1.); }` });
   const s = new THREE.Mesh(new THREE.SphereGeometry(900, 48, 24), m); s.renderOrder = -2; return s;
