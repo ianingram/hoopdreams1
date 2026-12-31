@@ -161,13 +161,67 @@ function ship(ctx) {
   ctx.camShift = { hub: [30, 9, 38], phone: [22, 40, 28] };
 }
 
-/* ---------------------------------------------------------------- the future city: hazy blue by day, neon at night */
+/* ---------------------------------------------------------------- the future city: a platform over Times Square
+   (30 Dec 2026, Ian: "establish a 3d scene first and then paint it ... what we have is a city in the distance, but it's a
+   sham"). The painted band on a cylinder and the boxes before it are gone: round the platform stands Midtown as it really
+   is, New York City's 3-D Building Model (17,000 buildings out to 2.6 km, tools/bakecity.py), on the real ground (the aerial
+   mosaic), with the Hudson and the East River where they are. The platform hangs DECK metres over the square, so the
+   rooftops of the blocks round it lie just under the rail and the towers rise past it. This is the scene the painting
+   will be laid over. */
+const DECK = 170, CITY_TILES = [[14, 14], [28.9, 26.6], [26.6, 27], [57.4, 58], [19.3, 19], [20.9, 18]], CITY_SKINS = ['brick', 'dark', 'glass', 'green', 'limestone', 'terracotta'];
+/* the street canyons go dark toward the pavement, and with distance the walls settle toward the grey of the air */
+function canyon(m, tw = 20) { m.onBeforeCompile = sh => { sh.fragmentShader = '#define TILE_W ' + tw.toFixed(1) + '\n' + sh.fragmentShader;
+  sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vCity;').replace('#include <project_vertex>', '#include <project_vertex>\nvCity = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vCity;').replace('#include <map_fragment>', `#include <map_fragment>
+    { float hb = clamp((vCity.y + ${DECK.toFixed(1)}) / 40.0, 0.0, 1.0); diffuseColor.rgb *= mix(0.4, 1.0, sqrt(hb));
+      float dd = clamp(length(vCity - cameraPosition) / 2600.0, 0.0, 1.0); float lum = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11));
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(lum) * vec3(0.96, 0.98, 1.02), dd * 0.5); }`)
+    .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+    #ifdef USE_MAP
+    { vec2 cell = vec2(floor(vMapUv.x * TILE_W / 3.5), floor((vCity.y + ${DECK.toFixed(1)}) / 3.8));
+      vec3 p3 = fract(vec3(cell.xyx) * 0.1031 + floor(vCity.xzx / 40.0) * 0.37); p3 += dot(p3, p3.yzx + 33.33); float r = fract((p3.x + p3.y) * p3.z);
+      vec3 q3 = fract(vec3(cell.yyy) * 0.1031 + floor(vCity.zxz / 40.0) * 0.53); q3 += dot(q3, q3.yzx + 33.33); float fl = fract((q3.x + q3.y) * q3.z);
+      float lit = step(0.56, r * 0.55 + fl * 0.45) * (0.6 + 0.7 * r); totalEmissiveRadiance *= mix(lit, 0.3, smoothstep(250.0, 1100.0, length(vCity - cameraPosition))); }
+    #endif`); }; return m; }
+function midtown(ctx, g, buf) {
+  const dv = new DataView(buf), n = dv.getInt32(0, true); let o = 4;
+  const S = CITY_SKINS.map(() => ({ pos: [], nrm: [], uv: [], idx: [] })), RF = { pos: [], idx: [] }, base = -DECK;
+  const hash = (x, z, k) => { const v = Math.sin(x * 12.9898 + z * 78.233 + k * 37.719) * 43758.5453; return v - Math.floor(v); };
+  for (let i = 0; i < n; i++) {
+    const sk = dv.getUint8(o), k = dv.getUint8(o + 1), h = dv.getUint16(o + 2, true) / 10, lift = dv.getInt16(o + 4, true) / 10; o += 6;
+    const xs = new Float32Array(k), zs = new Float32Array(k); let cx = 0, cz = 0;
+    for (let j = 0; j < k; j++) { xs[j] = dv.getInt16(o, true) / 10; zs[j] = -dv.getInt16(o + 2, true) / 10; o += 4; cx += xs[j]; cz += zs[j]; }
+    cx /= k; cz /= k; const top = base + h, bot = base + lift - (lift ? 0 : 0.5), [tw, th] = CITY_TILES[sk], B = S[sk];
+    let run = (hash(cx, cz, 5) * 997) % tw;
+    for (let j = 0; j < k; j++) { const j2 = (j + 1) % k, ax = xs[j], az = zs[j], bx = xs[j2], bz = zs[j2], L = Math.hypot(bx - ax, bz - az); if (L < 0.05) continue;
+      // footprints run counter-clockwise in (east, north): the outside of a -> b is (-dz, dx) here
+      const nx = -(bz - az) / L, nz = (bx - ax) / L, v0 = B.pos.length / 3;
+      B.pos.push(ax, bot, az, bx, bot, bz, bx, top, bz, ax, top, az); for (let q = 0; q < 4; q++) B.nrm.push(nx, 0, nz);
+      const vb = (bot - base) / th, vt = (top - base) / th; B.uv.push(run / tw, vb, (run + L) / tw, vb, (run + L) / tw, vt, run / tw, vt);
+      B.idx.push(v0, v0 + 1, v0 + 2, v0, v0 + 2, v0 + 3); run += L; }
+    const contour = []; for (let j = 0; j < k; j++) contour.push(new THREE.Vector2(xs[j], zs[j]));
+    const tri = THREE.ShapeUtils.triangulateShape(contour, []), v0 = RF.pos.length / 3;
+    for (let j = 0; j < k; j++) RF.pos.push(xs[j], top, zs[j]); for (const t of tri) RF.idx.push(v0 + t[0], v0 + t[2], v0 + t[1]);
+    if (lift) { const v1 = RF.pos.length / 3; for (let j = 0; j < k; j++) RF.pos.push(xs[j], bot, zs[j]); for (const t of tri) RF.idx.push(v1 + t[0], v1 + t[1], v1 + t[2]); }
+  }
+  const loader = new THREE.TextureLoader(), mats = [];
+  CITY_SKINS.forEach((name, i) => { const B = S[i]; if (!B.idx.length) return;
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(B.pos, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(B.nrm, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(B.uv, 2)); geo.setIndex(B.idx);
+    const map = loader.load(ctx.asset('city/fac/' + name + '.webp')); map.colorSpace = THREE.SRGBColorSpace; map.wrapS = map.wrapT = THREE.RepeatWrapping; map.anisotropy = 8;
+    const win = loader.load(ctx.asset('city/fac/' + name + '-win.webp')); win.wrapS = win.wrapT = THREE.RepeatWrapping;
+    const m = canyon(new THREE.MeshLambertMaterial({ map, emissive: 0xffd9a0, emissiveMap: win, emissiveIntensity: 0 }), CITY_TILES[i][0]); m.userData.night = 0.75; ctx.lamps.push(m); mats.push(m);
+    const mesh = new THREE.Mesh(geo, m); mesh.userData.plate = true; mesh.frustumCulled = false; mesh.castShadow = false; mesh.receiveShadow = false; g.add(mesh); });
+  const rg = new THREE.BufferGeometry(); rg.setAttribute('position', new THREE.Float32BufferAttribute(RF.pos, 3)); rg.setIndex(RF.idx); rg.computeVertexNormals();
+  const roofM = canyon(new THREE.MeshLambertMaterial({ color: 0x6f7276 })); const roofs = new THREE.Mesh(rg, roofM); roofs.userData.plate = true; roofs.frustumCulled = false; g.add(roofs);
+  ctx.dayTint.push([roofM, 0x7c8086, 0x1a1d26]);
+  console.log('[hoop dreams] the city: ' + n + ' buildings, ' + S.reduce((s, B) => s + B.idx.length / 6, 0) + ' walls');
+}
 function city(ctx) {
-  const g = ctx.group; ctx.sky(0x4f86d0, 0xcfd9ec, 0xf2c9a8); ctx.light({ hemi: 1.05, hemiSky: 0xdfe8ff, hemiGround: 0x3a4260, sun: 2.0, sunColor: 0xfff0dc, sunPos: [30, 50, -20], fog: [0xb9c6dc, 140, 800], exposure: 1.0 });
+  const g = ctx.group; ctx.sky(0x4f86d0, 0xcbd6e6, 0xf2c9a8); ctx.light({ hemi: 1.05, hemiSky: 0xdfe8ff, hemiGround: 0x3a4260, sun: 2.2, sunColor: 0xfff0dc, sunPos: [30, 50, -20], fog: [0xc3cede, 400, 5200], exposure: 1.0 });
   ctx.night = { sky: [0x060b1f, 0x1c2a58, 0x5b3d7a], hemi: 0.55, hemiSky: 0x7a9cff, hemiGround: 0x1a1030, fog: 0x1a2148, exposure: 1.1 };
-  ctx.ground(null);   // no ground: the slab stands on a platform over the city
+  ctx.ground(null); ctx.far = 12000;   // no ground of the venue's own: the slab stands on a platform over the city
   const PR = 31;
-  const plat = new THREE.Mesh(new THREE.CylinderGeometry(PR, PR * 0.7, 6, 96), new THREE.MeshStandardMaterial({ color: 0x2a3348, roughness: 0.5, metalness: 0.4 })); plat.position.y = -3.02; plat.receiveShadow = true; g.add(plat);
+  const plat = new THREE.Mesh(new THREE.CylinderGeometry(PR, PR * 0.55, 9, 96), new THREE.MeshStandardMaterial({ color: 0x2a3348, roughness: 0.5, metalness: 0.4 })); plat.position.y = -4.52; plat.receiveShadow = true; g.add(plat);
   const deck = new THREE.Mesh(new THREE.CircleGeometry(PR, 96), new THREE.MeshStandardMaterial({ color: 0x2c3550, roughness: 0.35, metalness: 0.5 })); deck.rotation.x = -Math.PI / 2; deck.position.y = 0.004; deck.receiveShadow = true; g.add(deck);
   const glow = new THREE.MeshBasicMaterial({ color: 0x4fe0ff });
   const rim = new THREE.Mesh(new THREE.TorusGeometry(PR, 0.12, 8, 160), glow); rim.rotation.x = Math.PI / 2; rim.position.y = 0.05; g.add(rim);
@@ -175,39 +229,23 @@ function city(ctx) {
   const railG = new THREE.MeshStandardMaterial({ color: 0x8fe8ff, transparent: true, opacity: 0.18, side: THREE.DoubleSide, depthWrite: false });
   const rail = new THREE.Mesh(new THREE.CylinderGeometry(PR - 0.2, PR - 0.2, 1.1, 128, 1, true), railG); rail.position.y = 0.55; g.add(rail);
   const railTop = new THREE.Mesh(new THREE.TorusGeometry(PR - 0.2, 0.03, 6, 160), glow); railTop.rotation.x = Math.PI / 2; railTop.position.y = 1.1; g.add(railTop);
+  // the platform's mast: a single column down to the square (the pedestals of the old city are gone)
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 4.5, DECK - 9, 24), new THREE.MeshStandardMaterial({ color: 0x3a4560, roughness: 0.45, metalness: 0.5 })); mast.position.y = -9 - (DECK - 9) / 2; g.add(mast);
   // hub lights so the players and cages read at night
   for (let i = 0; i < 6; i++) { const a = i / 6 * TAU, l = new THREE.PointLight(0x9fe9ff, 9, 26, 2); l.position.set(Math.cos(a) * 8, 6, Math.sin(a) * 8); g.add(l); }
   const top = new THREE.PointLight(0xdfe8ff, 22, 40, 2); top.position.set(0, 14, 0); g.add(top);
-  // the painted skyline, all round
-  const band = new THREE.TextureLoader().load(ctx.asset('city-band.jpg')); band.colorSpace = THREE.SRGBColorSpace; band.wrapS = THREE.RepeatWrapping; band.repeat.x = -1;
-  const sky = new THREE.Mesh(new THREE.CylinderGeometry(520, 520, 240, 64, 1, true), new THREE.MeshBasicMaterial({ map: band, side: THREE.BackSide, fog: false, transparent: true }));
-  sky.position.y = 40; g.add(sky); ctx.dayFade.push(sky.material);
-  // towers between the platform and the painted skyline: dark glass by day, floor after floor lit at night, light strips up the corners
-  const floors = canvasTex(128, 512, (q, w, h) => { q.fillStyle = '#000'; q.fillRect(0, 0, w, h);
-    for (let y = 0, f = 0; y < h; y += 16, f++) { if (rnd() < 0.22) continue; const warm = rnd() < 0.75; for (let x = 4; x < w; x += 12) if (rnd() < 0.9) { q.fillStyle = warm ? '#ffd9a0' : '#a8ecff'; q.fillRect(x, y + 5, 8, 7); } } });
-  floors.wrapS = floors.wrapT = THREE.RepeatWrapping;
-  const glass = new THREE.MeshStandardMaterial({ color: 0x9db3cf, metalness: 0.35, roughness: 0.32, emissive: 0xffffff, emissiveMap: floors, emissiveIntensity: 0 }); glass.userData.night = 1.3; ctx.lamps.push(glass);
-  const strip = new THREE.MeshBasicMaterial({ color: 0x6fe8ff, toneMapped: false, fog: false });
-  seed = 31;
-  for (let i = 0; i < 30; i++) { const a = (i / 30) * TAU + (rnd() - 0.5) * 0.18, r = 200 + rnd() * 200, w = 16 + rnd() * 22, h = 90 + rnd() * 170, round = rnd() < 0.3;
-    const geo = round ? new THREE.CylinderGeometry(w * 0.5, w * 0.58, h, 24, 1) : new THREE.BoxGeometry(w, h, w * (0.7 + rnd() * 0.5)), uv = geo.attributes.uv;
-    for (let j = 0; j < uv.count; j++) uv.setXY(j, uv.getX(j) * (round ? w * 1.6 : w) / 14, uv.getY(j) * h / 30);
-    const t = new THREE.Mesh(geo, glass); t.position.set(Math.cos(a) * r, -60 + h / 2, Math.sin(a) * r); t.rotation.y = rnd() * TAU; g.add(t);
-    if (!round && rnd() < 0.6) for (const sx of [-1, 1]) { const s = new THREE.Mesh(new THREE.BoxGeometry(0.6, h, 0.6), strip); s.position.set(sx * w / 2, 0, w * 0.35); t.add(s); }
-    if (rnd() < 0.35) { const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.3, w * 0.3, 16, 8), glow); cap.position.set(t.position.x, -60 + h + 8, t.position.z); g.add(cap); } }
-  // the city floor far below, a lit grid
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(1600, 1600), new THREE.MeshBasicMaterial({ map: canvasTex(512, 512, (q, w, h) => { q.fillStyle = '#5a6a86'; q.fillRect(0, 0, w, h); q.strokeStyle = 'rgba(79,224,255,.35)'; q.lineWidth = 2; for (let k = 0; k <= w; k += 64) { q.beginPath(); q.moveTo(k, 0); q.lineTo(k, h); q.stroke(); q.beginPath(); q.moveTo(0, k); q.lineTo(w, k); q.stroke(); } }, [40, 40]) }));
-  floor.rotation.x = -Math.PI / 2; floor.position.y = -60; g.add(floor);
-  ctx.dayTint.push([floor.material, 0xc4d0e2, 0x161d30]);   // hazy streets far below by day, dark at night
-  // holographic boards and flying craft
-  const holoTex = canvasTex(512, 256, (q, w, h) => { q.fillStyle = 'rgba(10,40,70,.35)'; q.fillRect(0, 0, w, h); q.strokeStyle = '#4fe0ff'; q.lineWidth = 6; q.strokeRect(8, 8, w - 16, h - 16);
-    q.fillStyle = '#e8742a'; q.font = 'bold 72px system-ui, sans-serif'; q.textAlign = 'center'; q.textBaseline = 'middle'; q.fillText('HOOP DREAMS', w / 2, h / 2 - 14); q.fillStyle = '#9fe9ff'; q.font = '30px system-ui, sans-serif'; q.fillText('five cages · ten balls', w / 2, h / 2 + 50); });
-  for (let i = 0; i < 5; i++) { const a = i / 5 * TAU + 0.4, h = new THREE.Mesh(new THREE.PlaneGeometry(26, 13), new THREE.MeshBasicMaterial({ map: holoTex, transparent: true, side: THREE.DoubleSide, depthWrite: false, fog: false }));
-    h.position.set(Math.cos(a) * 95, 30 + (i % 2) * 14, Math.sin(a) * 95); h.lookAt(0, 20, 0); g.add(h); }
+  // the ground: the aerial picture of Midtown (6 km) on the far picture of the harbour (19 km)
+  const loader = new THREE.TextureLoader();
+  const lay = (file, size, y, order) => { const t = loader.load(ctx.asset(file)); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+    const m = new THREE.MeshLambertMaterial({ map: t, polygonOffset: true, polygonOffsetFactor: order, polygonOffsetUnits: order * 4 });
+    const p = new THREE.Mesh(new THREE.PlaneGeometry(size, size), m); p.rotation.x = -Math.PI / 2; p.position.y = y; p.userData.plate = true; g.add(p); ctx.dayTint.push([m, 0xffffff, 0x1c2234]); return p; };
+  lay('city/ground.jpg', 6000, -DECK, 0); lay('city/far.jpg', 19000, -DECK - 0.5, 2);
+  fetch(ctx.asset('city/midtown.bin')).then(r => r.arrayBuffer()).then(buf => { if (g.parent) midtown(ctx, g, buf); }).catch(e => console.log('[hoop dreams] no city: ' + e.message));
+  // flying craft over the rooftops
   const craftM = new THREE.MeshStandardMaterial({ color: 0x9aa6b8, metalness: 0.7, roughness: 0.3 }), lightM = new THREE.MeshBasicMaterial({ color: 0xff5a5a });
-  const crafts = []; for (let i = 0; i < 12; i++) { const c = new THREE.Group(); const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.8, 3.5, 4, 8), craftM); body.rotation.z = Math.PI / 2; c.add(body);
+  seed = 31; const crafts = []; for (let i = 0; i < 12; i++) { const c = new THREE.Group(); const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.8, 3.5, 4, 8), craftM); body.rotation.z = Math.PI / 2; c.add(body);
     const l = new THREE.Mesh(new THREE.SphereGeometry(0.35, 8, 6), i % 3 ? new THREE.MeshBasicMaterial({ color: 0x8fe8ff }) : lightM); l.position.x = -2.4; c.add(l);
-    c.userData = { r: 60 + rnd() * 160, y: 15 + rnd() * 60, s: (0.03 + rnd() * 0.05) * (rnd() < 0.5 ? 1 : -1), a: rnd() * TAU }; g.add(c); crafts.push(c); }
+    c.userData = { r: 70 + rnd() * 380, y: 45 + rnd() * 90, s: (0.02 + rnd() * 0.03) * (rnd() < 0.5 ? 1 : -1), a: rnd() * TAU }; g.add(c); crafts.push(c); }
   ctx.onUpdate((dt) => { for (const c of crafts) { const u = c.userData; u.a += u.s * dt; c.position.set(Math.cos(u.a) * u.r, u.y, Math.sin(u.a) * u.r); c.rotation.y = -u.a + (u.s > 0 ? -Math.PI / 2 : Math.PI / 2); } });
   ctx.camShift = { hub: [9, 15, -32] }; ctx.floodScale = 0.45; ctx.masts = false;   // the platform's own lights; no poles on it
 }
@@ -216,7 +254,7 @@ export const VENUES = {
   park: { name: 'City park', level: 1, blurb: 'Families on the lawn, lamps along the walk', build: park },
   mall: { name: 'The mall', level: 2, blurb: 'The atrium, food court all round', build: mall },
   ship: { name: 'Cruise ship', level: 3, blurb: 'On the top deck, out at sea', build: ship },
-  city: { name: 'Future city', level: 4, blurb: 'A platform high above the city', build: city },
+  city: { name: 'Future city', level: 4, blurb: 'A platform high over Times Square', build: city },
 };
 export const VENUE_ORDER = ['park', 'mall', 'ship', 'city'];
 export { skyDome };

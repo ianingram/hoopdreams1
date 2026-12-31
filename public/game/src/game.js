@@ -97,7 +97,7 @@ export async function start(host, ui) {
   const flashEl = document.createElement('div'); Object.assign(flashEl.style, { position: 'fixed', inset: '0', background: '#eef4ff', opacity: '0', pointerEvents: 'none', zIndex: '2', mixBlendMode: 'screen' }); document.body.appendChild(flashEl);
   const fx = makeFX({ scene, renderer, hemi, sun, overlay: flashEl, glowMats: () => game.glowMats || [] });
   /* ---- venues: each builds its own group round the slab and sets the sky, light and ground */
-  let sky = null, venueGroup = null, venueUpdates = [], venueCam = null;
+  let sky = null, venueGroup = null, venueUpdates = [], venueCam = null, camRef = null;
   const unlocked = k => /[?&]all=1/.test(location.search) || game.forceVenue === k || levelOf(game.profile.xp) >= VENUES[k].level;
   function setVenue(k) {
     if (!VENUES[k] || !unlocked(k)) k = 'park';
@@ -120,7 +120,7 @@ export async function start(host, ui) {
       asset(name) { return name; },
       set camShift(v) { venueCam = v; },
     };
-    VENUES[k].build(ctx); game.venue = k; game.profile.venue = k; saveProfile(); game.indoor = ctx.indoor;
+    VENUES[k].build(ctx); game.camFar = ctx.far || 900; if (camRef) { camRef.far = game.camFar; camRef.updateProjectionMatrix(); } game.venue = k; game.profile.venue = k; saveProfile(); game.indoor = ctx.indoor;
     daylight.venue({ base: look, sky, outdoor: !ctx.indoor, night: ctx.night, lamps: ctx.lamps, group: venueGroup, indoorGlow: ctx.glow, dayFade: ctx.dayFade, dayTint: ctx.dayTint, floodScale: ctx.floodScale, masts: ctx.masts }); SND.setVenue(k);
     fx.venue(ctx.indoor); game.glowMats = ctx.glow.map(m => m.material);
     if (avatar) avatar.setBounds({ park: { r: 33 }, mall: { r: 34 }, ship: { x: 30, z: 66 }, city: { r: 29.5 } }[k] || { r: 30 });
@@ -129,7 +129,7 @@ export async function start(host, ui) {
   }
   setVenue(new URLSearchParams(location.search).get('venue') || game.profile.venue);
 
-  const cam = new THREE.PerspectiveCamera(50, host.clientWidth / host.clientHeight, 0.1, 900);
+  const cam = new THREE.PerspectiveCamera(50, host.clientWidth / host.clientHeight, 0.1, game.camFar || 900); camRef = cam;
   const ctl = new OrbitControls(cam, renderer.domElement);
   Object.assign(ctl, { enableDamping: true, dampingFactor: 0.08, maxPolarAngle: Math.PI * 0.47, minDistance: 3.5, maxDistance: 90, enablePan: false });
   const hubPos = () => { const h = (venueCam && venueCam.hub) || [9, 17, -29]; if (cam.aspect >= 1) return h; return (venueCam && venueCam.phone) || [h[0] * 1.4, h[1] * 2.1, h[2] * 1.4]; };
@@ -495,6 +495,11 @@ export async function start(host, ui) {
       const bp = stepAthlete(a, 0.001, true); const c = CAGES[k]; ballMesh.scale.set(c.ball.r, c.ball.r * (c.ball.egg ? 1.55 : 1), c.ball.r); ballMesh.material.map = ballSkin(k); ballMesh.material.needsUpdate = true;
       if (bp) { ballMesh.visible = true; ballMesh.position.copy(bp); } else ballMesh.visible = false; return !!bp; },
     hideRing(h) { if (ringRoot) ringRoot.visible = !h; },
+    /* (30 Dec) the clean plate for the painters: only the venue's scenery (userData.plate), the sky and the lights */
+    plate(on) { if (on) { game._plate = []; scene.traverse(o => { if (o === scene || o.isLight || o === sky || o.userData.plate || !o.visible) return; let p = o.parent; while (p && p !== scene) { if (p.userData.plate) return; p = p.parent; }
+        if (o.isMesh || o.isSprite || o.isPoints || o.isLine) { game._plate.push(o); o.visible = false; } }); }
+      else { for (const o of game._plate || []) o.visible = true; game._plate = null; } },
+    fov(v) { cam.fov = v; cam.updateProjectionMatrix(); },
     look(pos, at) { camT = 1; ctl.enabled = false; ctl.autoRotate = false; ctl.enableDamping = false; ctl.minDistance = 0.1; ctl.maxPolarAngle = Math.PI; cam.position.set(...pos); ctl.target.set(...at); cam.lookAt(ctl.target); },
     athletes: () => athletes, boards: () => boards, fx, daylight, avatar: () => avatar, keys, stick, playNear() { if (game.near) enterCage(game.near); },
     setLight(m) { game.profile.light = m; saveProfile(); daylight.setMode(m); }, setMuted,

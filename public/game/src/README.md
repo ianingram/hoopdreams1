@@ -27,3 +27,8 @@ model exported from the 3D Builds design, meshopt-compressed.
 
 - Casual kit (`outfits.js`): tees, a track top, sweatshirts, long sleeves, joggers, shorts, a cap and a headband, grown from the body's own skin and the jersey (pushed out along the normals, on the same bones and weights), so the clothes move exactly with the player. Each cage's player and you have their own look.
 - Future city: glass towers between the platform and the painted skyline, floor after floor lit at night, light strips up the corners; the painting fades back by day; no floodlight poles on the platform.
+
+
+## The future city is Midtown (30 Dec 2026)
+
+Ian: "establish a 3d scene first and then paint it ... what we have is a city in the distance, but it's a sham." The painted band on a cylinder and the random towers are gone. The platform now hangs 170 m over Times Square, and round it stands Midtown as it really is: 17,214 buildings from NYC's 3-D Building Model out to 2.6 km (city/midtown.bin), with the facade pictures and night window masks from Moon Racer's Times Square, on the aerial picture of Midtown (city/ground.jpg, 6 km) and of the harbour (city/far.jpg, 19 km). The street canyons darken toward the pavement and the far walls settle into the haze. Credits: city/CREDITS.md. Next: render the plates from the ring (G.plate(true), G.fov(90)), paint over them, and project the painting back onto the buildings.
