@@ -83,7 +83,7 @@ export function makeDaylight({ scene, renderer, hemi, sun }) {
     renderer.toneMappingExposure = (n.exposure + ((base.exposure || 1) - n.exposure) * day);
     // stars, moon, floodlights and lamps as the light goes
     const dark = 1 - day; extras.stars.opacity = smooth(0.55, 0.95, dark); extras.moon.material.opacity = smooth(0.6, 1, dark);
-    for (const [m, d, n2] of dayTint) m.color.copy(C(n2)).lerp(C(d), day);
+    for (const [m, d, n2, w] of dayTint) { m.color.copy(C(n2)).lerp(C(d), day); if (w != null) m.color.lerp(C(w), warm * 0.85); }   // a fourth colour: the low sun's
     for (const m of dayFade) { m.opacity = 0.42 + 0.58 * smooth(0.2, 0.8, dark); m.color.setScalar(0.85 + 0.15 * dark); }
     const flood = smooth(0.35, 0.8, dark); for (const s of extras.masts.lights) s.intensity = 110 * floodScale * flood; extras.masts.lens.color.set(flood > 0.05 ? 0xfff3d6 : 0x333333);
     lampsOn = flood; for (const l of lamps) { if (l.isMaterial) l.emissiveIntensity = l.userData.night * smooth(0.3, 0.9, dark); else l.material.emissiveIntensity = 0.2 + 2.2 * flood; }

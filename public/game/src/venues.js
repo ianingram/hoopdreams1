@@ -169,19 +169,65 @@ function ship(ctx) {
    rooftops of the blocks round it lie just under the rail and the towers rise past it. This is the scene the painting
    will be laid over. */
 const DECK = 170, CITY_TILES = [[14, 14], [28.9, 26.6], [26.6, 27], [57.4, 58], [19.3, 19], [20.9, 18]], CITY_SKINS = ['brick', 'dark', 'glass', 'green', 'limestone', 'terracotta'];
-/* the street canyons go dark toward the pavement, and with distance the walls settle toward the grey of the air */
-function canyon(m, tw = 20) { m.onBeforeCompile = sh => { sh.fragmentShader = '#define TILE_W ' + tw.toFixed(1) + '\n' + sh.fragmentShader;
+/* ---- the painting laid back over the city (30 Dec 2026): eight plates rendered from the platform were repainted
+   (Gemini 3 Pro Image, "future Midtown"), and each painting is projected back onto the buildings from the camera that
+   took its plate (tools/platepose.py found where each stood). Every surface takes the paint of the plates that saw it
+   (their distance pass says what each plate saw, so a wall hidden from a plate takes none of its paint); where no plate
+   saw it, the facade pictures show as before. city/paint.json: plates [{pos, fwd, right}], f (pixels), w, h; paint.jpg
+   and paint-depth.png are atlases of the eight, four across and two down. */
+const PAINT = { k: { value: 0 }, tex: { value: null }, dep: { value: null }, C: { value: [] }, F: { value: [] }, R: { value: [] }, f: { value: 540 }, wh: { value: new THREE.Vector2(720, 1080) }, tint: { value: new THREE.Color(1, 1, 1) } };
+for (let i = 0; i < 8; i++) { PAINT.C.value.push(new THREE.Vector3()); PAINT.F.value.push(new THREE.Vector3(0, 0, -1)); PAINT.R.value.push(new THREE.Vector3(1, 0, 0)); }
+const PAINT_GLSL = `uniform sampler2D uPaint, uPDep; uniform vec3 uPC[8], uPF[8], uPR[8]; uniform float uPf, uPk; uniform vec2 uPwh; uniform vec3 uPTint;
+  vec4 paintAt(vec3 P, vec3 n) {
+    float th = atan(P.x, -P.z); if (th < 0.0) th += 6.2831853; int i0 = int(floor(th / 0.7853982)); vec4 acc = vec4(0.0);
+    for (int k = 0; k < 3; k++) { int i = (i0 + k + 7) - ((i0 + k + 7) / 8) * 8;
+      vec3 d = P - uPC[i]; float z = dot(d, uPF[i]); if (z < 1.0) continue;
+      float px = 0.5 + dot(d, uPR[i]) / z * uPf / uPwh.x, py = 0.5 - d.y / z * uPf / uPwh.y;
+      if (px <= 0.002 || px >= 0.998 || py <= 0.002 || py >= 0.998) continue;
+      vec2 auv = vec2((float(i - (i / 4) * 4) + px) / 4.0, 1.0 - (float(i / 4) + py) / 2.0);
+      vec3 dp = texture2D(uPDep, auv).rgb; if (dp.b > 0.5) continue; float fd = length(d);
+      // the plate's distance here, the farthest of this texel and its neighbours (so silhouettes don't leave dark seams)
+      float dd = 0.0; bool skyHit = false;
+      for (int q = 0; q < 5; q++) { vec2 o = q == 0 ? vec2(0.0) : (q == 1 ? vec2(1.0, 0.0) : (q == 2 ? vec2(-1.0, 0.0) : (q == 3 ? vec2(0.0, 1.0) : vec2(0.0, -1.0))));
+        vec2 e = texture2D(uPDep, auv + o / vec2(2880.0, 2160.0)).rg; if (e.r + e.g == 0.0) { skyHit = true; break; } dd = max(dd, 20.0 * pow(1000.0, (e.r * 255.0 + e.g) / 255.0)); }
+      if (!skyHit && fd > dd * 1.03 + 3.0) continue;
+      float face = smoothstep(0.02, 0.2, dot(n, -d / fd)), w = pow(1.0 - abs(px * 2.0 - 1.0), 2.0) * smoothstep(0.0, 0.04, min(py, 1.0 - py)) * face;
+      acc += vec4(texture2D(uPaint, auv).rgb * w, w); }
+    return acc; }`;
+const PAINT_MIX = `{ vec3 pn = normalize(cross(dFdx(vCity), dFdy(vCity))); if (dot(pn, cameraPosition - vCity) < 0.0) pn = -pn;
+    if (uPk > 0.0) { vec4 pa = paintAt(vCity, pn); float pk = smoothstep(0.0, 0.2, pa.w) * uPk;
+      float nightK = 1.0 - smoothstep(0.15, 0.85, dot(uPTint, vec3(0.3, 0.59, 0.11)));
+      // where no plate saw the wall, the old facade is paled toward the painting's stone and glass
+      float fl = dot(outgoingLight, vec3(0.3, 0.59, 0.11)); outgoingLight = mix(outgoingLight, vec3(fl) * vec3(0.92, 0.96, 1.04) * 1.25, 0.55 * uPk * (1.0 - nightK));
+      if (pk > 0.0) { vec3 pc = pa.rgb / max(pa.w, 1e-4); float pl = dot(pc, vec3(0.3, 0.59, 0.11));
+        // at night the painting's own bright window grid lights, floor by floor and bay by bay, about four in ten
+        vec2 wc = vec2(floor((vCity.x + vCity.z) / 3.4), floor((vCity.y + 400.0) / 3.7)); vec3 h3 = fract(vec3(wc.xyx) * 0.1031 + floor(vCity.xzx / 30.0) * 0.21); h3 += dot(h3, h3.yzx + 33.33);
+        float on = step(0.6, fract((h3.x + h3.y) * h3.z)), glow = on * smoothstep(0.3, 0.7, pl) * nightK;
+        outgoingLight = mix(outgoingLight, pc * uPTint + vec3(1.0, 0.78, 0.5) * glow * 0.9, pk); } } }
+  #include <opaque_fragment>`;
+function paintUniforms(sh) { Object.assign(sh.uniforms, { uPaint: PAINT.tex, uPDep: PAINT.dep, uPC: PAINT.C, uPF: PAINT.F, uPR: PAINT.R, uPf: PAINT.f, uPk: PAINT.k, uPwh: PAINT.wh, uPTint: PAINT.tint }); }
+function painted(m) { m.onBeforeCompile = sh => { paintUniforms(sh);
   sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vCity;').replace('#include <project_vertex>', '#include <project_vertex>\nvCity = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vCity;').replace('#include <map_fragment>', `#include <map_fragment>
+  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vCity;\n' + PAINT_GLSL).replace('#include <opaque_fragment>', PAINT_MIX); }; return m; }
+function loadPaint(ctx) {
+  fetch(ctx.asset('city/paint.json')).then(r => r.ok ? r.json() : null).then(J => { if (!J) return;
+    J.plates.forEach((p, i) => { PAINT.C.value[i].fromArray(p.pos); PAINT.F.value[i].fromArray(p.fwd); PAINT.R.value[i].fromArray(p.right); }); PAINT.f.value = J.f; PAINT.wh.value.set(J.w, J.h);
+    const L = new THREE.TextureLoader(); let n = 0; const go = () => { if (++n === 2) { PAINT.k.value = 1; console.log('[hoop dreams] the painted city laid on'); } };
+    L.load(ctx.asset('city/paint.jpg'), t => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; PAINT.tex.value = t; go(); });
+    L.load(ctx.asset('city/paint-depth.png'), t => { t.magFilter = t.minFilter = THREE.NearestFilter; t.generateMipmaps = false; PAINT.dep.value = t; go(); });
+  }).catch(() => {}); }
+/* the street canyons go dark toward the pavement, and with distance the walls settle toward the grey of the air */
+function canyon(m, tw = 20) { m.onBeforeCompile = sh => { paintUniforms(sh); sh.fragmentShader = '#define TILE_W ' + tw.toFixed(1) + '\n' + sh.fragmentShader;
+  sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vCity;').replace('#include <project_vertex>', '#include <project_vertex>\nvCity = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vCity;\n' + PAINT_GLSL).replace('#include <opaque_fragment>', PAINT_MIX).replace('#include <map_fragment>', `#include <map_fragment>
     { float hb = clamp((vCity.y + ${DECK.toFixed(1)}) / 40.0, 0.0, 1.0); diffuseColor.rgb *= mix(0.4, 1.0, sqrt(hb));
       float dd = clamp(length(vCity - cameraPosition) / 2600.0, 0.0, 1.0); float lum = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11));
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(lum) * vec3(0.96, 0.98, 1.02), dd * 0.5); }`)
     .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
     #ifdef USE_MAP
-    { vec2 cell = vec2(floor(vMapUv.x * TILE_W / 3.5), floor((vCity.y + ${DECK.toFixed(1)}) / 3.8));
-      vec3 p3 = fract(vec3(cell.xyx) * 0.1031 + floor(vCity.xzx / 40.0) * 0.37); p3 += dot(p3, p3.yzx + 33.33); float r = fract((p3.x + p3.y) * p3.z);
-      vec3 q3 = fract(vec3(cell.yyy) * 0.1031 + floor(vCity.zxz / 40.0) * 0.53); q3 += dot(q3, q3.yzx + 33.33); float fl = fract((q3.x + q3.y) * q3.z);
-      float lit = step(0.56, r * 0.55 + fl * 0.45) * (0.6 + 0.7 * r); totalEmissiveRadiance *= mix(lit, 0.3, smoothstep(250.0, 1100.0, length(vCity - cameraPosition))); }
+    { vec2 cell = vec2(floor((vCity.x + vCity.z) / 3.4), floor((vCity.y + 400.0) / 3.7));
+      vec3 p3 = fract(vec3(cell.xyx) * 0.1031 + floor(vCity.xzx / 30.0) * 0.21); p3 += dot(p3, p3.yzx + 33.33); float r = fract((p3.x + p3.y) * p3.z);
+      float lit = step(0.62, r) * (0.5 + 0.5 * r); totalEmissiveRadiance *= mix(lit, 0.22, smoothstep(400.0, 1600.0, length(vCity - cameraPosition))) * (1.0 - uPk); }
     #endif`); }; return m; }
 function midtown(ctx, g, buf) {
   const dv = new DataView(buf), n = dv.getInt32(0, true); let o = 4;
@@ -209,7 +255,7 @@ function midtown(ctx, g, buf) {
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(B.pos, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(B.nrm, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(B.uv, 2)); geo.setIndex(B.idx);
     const map = loader.load(ctx.asset('city/fac/' + name + '.webp')); map.colorSpace = THREE.SRGBColorSpace; map.wrapS = map.wrapT = THREE.RepeatWrapping; map.anisotropy = 8;
     const win = loader.load(ctx.asset('city/fac/' + name + '-win.webp')); win.wrapS = win.wrapT = THREE.RepeatWrapping;
-    const m = canyon(new THREE.MeshLambertMaterial({ map, emissive: 0xffd9a0, emissiveMap: win, emissiveIntensity: 0 }), CITY_TILES[i][0]); m.userData.night = 0.75; ctx.lamps.push(m); mats.push(m);
+    const m = canyon(new THREE.MeshLambertMaterial({ map, emissive: 0xffd9a0, emissiveMap: win, emissiveIntensity: 0 }), CITY_TILES[i][0]); m.userData.night = 0.6; ctx.lamps.push(m); mats.push(m);
     const mesh = new THREE.Mesh(geo, m); mesh.userData.plate = true; mesh.frustumCulled = false; mesh.castShadow = false; mesh.receiveShadow = false; g.add(mesh); });
   const rg = new THREE.BufferGeometry(); rg.setAttribute('position', new THREE.Float32BufferAttribute(RF.pos, 3)); rg.setIndex(RF.idx); rg.computeVertexNormals();
   const roofM = canyon(new THREE.MeshLambertMaterial({ color: 0x6f7276 })); const roofs = new THREE.Mesh(rg, roofM); roofs.userData.plate = true; roofs.frustumCulled = false; g.add(roofs);
@@ -237,9 +283,10 @@ function city(ctx) {
   // the ground: the aerial picture of Midtown (6 km) on the far picture of the harbour (19 km)
   const loader = new THREE.TextureLoader();
   const lay = (file, size, y, order) => { const t = loader.load(ctx.asset(file)); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
-    const m = new THREE.MeshLambertMaterial({ map: t, polygonOffset: true, polygonOffsetFactor: order, polygonOffsetUnits: order * 4 });
+    const m = painted(new THREE.MeshLambertMaterial({ map: t, polygonOffset: true, polygonOffsetFactor: order, polygonOffsetUnits: order * 4 }));
     const p = new THREE.Mesh(new THREE.PlaneGeometry(size, size), m); p.rotation.x = -Math.PI / 2; p.position.y = y; p.userData.plate = true; g.add(p); ctx.dayTint.push([m, 0xffffff, 0x1c2234]); return p; };
   lay('city/ground.jpg', 6000, -DECK, 0); lay('city/far.jpg', 19000, -DECK - 0.5, 2);
+  PAINT.k.value = 0; loadPaint(ctx); ctx.dayTint.push([{ color: PAINT.tint.value }, 0xffffff, 0x10131f, 0x9a5a3c]);
   fetch(ctx.asset('city/midtown.bin')).then(r => r.arrayBuffer()).then(buf => { if (g.parent) midtown(ctx, g, buf); }).catch(e => console.log('[hoop dreams] no city: ' + e.message));
   // flying craft over the rooftops
   const craftM = new THREE.MeshStandardMaterial({ color: 0x9aa6b8, metalness: 0.7, roughness: 0.3 }), lightM = new THREE.MeshBasicMaterial({ color: 0xff5a5a });

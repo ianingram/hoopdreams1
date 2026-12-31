@@ -198,7 +198,7 @@ export async function start(host, ui) {
 
   /* ---- cameras */
   let camFrom = null, camTo = null, camT = 1;
-  function flyTo(pos, at, dur = 1.1) { camFrom = { p: cam.position.clone(), t: ctl.target.clone() }; camTo = { p: V3(pos), t: V3(at) }; camT = 0; camDur = dur; }
+  function flyTo(pos, at, dur = 1.1) { game.camHold = false; camFrom = { p: cam.position.clone(), t: ctl.target.clone() }; camTo = { p: V3(pos), t: V3(at) }; camT = 0; camDur = dur; }
   let camDur = 1;
   function cageView(c) {
     const st = V3(c.start); st.y = 0;
@@ -426,7 +426,7 @@ export async function start(host, ui) {
     if (!inHub) return;
     // the camera comes along: moved by however far he moved, and drawn in to an over-the-shoulder distance while he walks
     const moved = avatar.state.pos.clone().sub(lastAv); moved.y = 0;
-    if (camT >= 1) { cam.position.add(moved); ctl.target.add(moved);
+    if (camT >= 1 && !game.camHold) { cam.position.add(moved); ctl.target.add(moved);
       const head = avatar.state.pos.clone().add(new THREE.Vector3(0, 1.3, 0)), k = Math.min(1, dt * 2.5), before = ctl.target.clone();
       ctl.target.lerp(head, avatar.state.v > 0.2 ? k : k * 0.3); cam.position.add(ctl.target.clone().sub(before));
       if (avatar.state.v > 0.3) { const off = cam.position.clone().sub(ctl.target), L = off.length(), want = THREE.MathUtils.clamp(L, 5, 10);
@@ -500,7 +500,13 @@ export async function start(host, ui) {
         if (o.isMesh || o.isSprite || o.isPoints || o.isLine) { game._plate.push(o); o.visible = false; } }); }
       else { for (const o of game._plate || []) o.visible = true; game._plate = null; } },
     fov(v) { cam.fov = v; cam.updateProjectionMatrix(); },
-    look(pos, at) { camT = 1; ctl.enabled = false; ctl.autoRotate = false; ctl.enableDamping = false; ctl.minDistance = 0.1; ctl.maxPolarAngle = Math.PI; cam.position.set(...pos); ctl.target.set(...at); cam.lookAt(ctl.target); },
+    camInfo() { return { pos: cam.position.toArray(), dir: cam.getWorldDirection(new THREE.Vector3()).toArray(), fov: cam.fov, aspect: cam.aspect, w: renderer.domElement.width, h: renderer.domElement.height, pr: renderer.getPixelRatio(), cw: renderer.domElement.clientWidth, ch: renderer.domElement.clientHeight }; },
+    /* the plate's distance pass: every pixel the distance from the camera, log-scaled 20 m to 20 km, 16 bits in red and green */
+    plateDepth(on) { if (on) { game._pd = { bg: scene.background, fog: scene.fog, sky: sky && sky.visible }; if (sky) sky.visible = false; scene.fog = null; scene.background = new THREE.Color(0, 0, 0);
+        scene.overrideMaterial = new THREE.ShaderMaterial({ vertexShader: 'varying vec3 w; void main(){ vec4 p = modelMatrix * vec4(position, 1.0); w = p.xyz; gl_Position = projectionMatrix * viewMatrix * p; }',
+          fragmentShader: 'varying vec3 w; void main(){ float t = clamp(log(length(w - cameraPosition) / 20.0) / log(1000.0), 0.0, 1.0) * 255.0; gl_FragColor = vec4(floor(t) / 255.0, fract(t), 0.0, 1.0); }', side: THREE.DoubleSide }); }
+      else if (game._pd) { scene.overrideMaterial = null; scene.background = game._pd.bg; scene.fog = game._pd.fog; if (sky) sky.visible = game._pd.sky; game._pd = null; } },
+    look(pos, at) { camT = 1; game.camHold = true; ctl.enabled = false; ctl.autoRotate = false; ctl.enableDamping = false; ctl.minDistance = 0.1; ctl.maxDistance = Infinity; ctl.maxPolarAngle = Math.PI; cam.position.set(...pos); ctl.target.set(...at); cam.lookAt(ctl.target); },
     athletes: () => athletes, boards: () => boards, fx, daylight, avatar: () => avatar, keys, stick, playNear() { if (game.near) enterCage(game.near); },
     setLight(m) { game.profile.light = m; saveProfile(); daylight.setMode(m); }, setMuted,
     perfectTest() { fx.setLevel(3); const b = boards.boards[game.cage].g.position.clone(); return fx.perfect(game.indoor, game.indoor ? V3(CAGES[game.cage].start) : b); },
