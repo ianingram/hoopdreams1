@@ -21,19 +21,21 @@ const PICK = { day: 38, dusk: 1.5, night: -18 };
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 export function makeDaylight({ scene, renderer, hemi, sun }) {
+  let dayFade = [], dayTint = [], floodScale = 1;
   let base = null, sky = null, mode = 'live', elev = 30, az = 3.6, extras = null, outdoor = true, nightLook = null, lamps = [], lampsOn = 0;
   const C = (a) => new THREE.Color(a);
   // floodlight masts round the slab, in the gaps between the cages; they come on as the light goes
-  function masts(group) {
+  function masts(group, show = true) {
     const g = new THREE.Group(), pole = new THREE.MeshStandardMaterial({ color: 0x8a9099, metalness: 0.6, roughness: 0.4 });
     const lens = new THREE.MeshBasicMaterial({ color: 0x333333, toneMapped: false }), lights = [];
-    for (const deg of [54, -18, -90, -162, 126]) { const a = deg * RAD, x = Math.cos(a) * 21, z = Math.sin(a) * 21;
+    for (const deg of [54, -18, -162, 126]) {   /* none on the near side, where the ring is looked at from */ const a = deg * RAD, x = Math.cos(a) * 21, z = Math.sin(a) * 21;
       const p = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.22, 14, 10), pole); p.position.set(x, 7, z); p.castShadow = true; g.add(p);
       const base = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 0.12, 16), pole); base.position.set(x, 0.06, z); g.add(base);
       const head = new THREE.Group(); head.position.set(x, 14.2, z); head.lookAt(0, 0, 0); g.add(head);
       const frameM = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.1, 0.25), pole); head.add(frameM);
       for (let i = 0; i < 6; i++) { const l = new THREE.Mesh(new THREE.CircleGeometry(0.22, 14), lens); l.position.set(-0.75 + (i % 3) * 0.75, i < 3 ? 0.27 : -0.27, 0.14); head.add(l); }
       const s = new THREE.SpotLight(0xfff3dc, 0, 70, 0.62, 0.55, 1.1); s.position.set(x * 1.0, 14, z * 1.0); s.target.position.set(-x * 0.25, 0, -z * 0.25); g.add(s, s.target); lights.push(s); }
+    if (!show) g.children.forEach(o => { if (!o.isLight && !(o.isObject3D && o.type === 'Object3D')) o.visible = false; });   // the lights stay, the poles go
     group.add(g); return { lights, lens };
   }
   function stars(group) {
@@ -48,8 +50,8 @@ export function makeDaylight({ scene, renderer, hemi, sun }) {
 
   // a venue was just built: take its daylight look
   function venue(v) {
-    base = v.base; sky = v.sky; outdoor = v.outdoor !== false; nightLook = v.night || null; lamps = v.lamps || [];
-    extras = outdoor ? { masts: masts(v.group), stars: stars(v.group), moon: moon(v.group) } : { glow: v.indoorGlow || [] };
+    base = v.base; sky = v.sky; outdoor = v.outdoor !== false; nightLook = v.night || null; lamps = v.lamps || []; dayFade = v.dayFade || []; dayTint = v.dayTint || []; floodScale = v.floodScale ?? 1;
+    extras = outdoor ? { masts: masts(v.group, v.masts !== false), stars: stars(v.group), moon: moon(v.group) } : { glow: v.indoorGlow || [] };
     if (!outdoor) extras.stars = null;
     apply(true);
   }
@@ -81,7 +83,9 @@ export function makeDaylight({ scene, renderer, hemi, sun }) {
     renderer.toneMappingExposure = (n.exposure + ((base.exposure || 1) - n.exposure) * day);
     // stars, moon, floodlights and lamps as the light goes
     const dark = 1 - day; extras.stars.opacity = smooth(0.55, 0.95, dark); extras.moon.material.opacity = smooth(0.6, 1, dark);
-    const flood = smooth(0.35, 0.8, dark); for (const s of extras.masts.lights) s.intensity = 150 * flood; extras.masts.lens.color.set(flood > 0.05 ? 0xfff3d6 : 0x333333);
+    for (const [m, d, n2] of dayTint) m.color.copy(C(n2)).lerp(C(d), day);
+    for (const m of dayFade) { m.opacity = 0.42 + 0.58 * smooth(0.2, 0.8, dark); m.color.setScalar(0.85 + 0.15 * dark); }
+    const flood = smooth(0.35, 0.8, dark); for (const s of extras.masts.lights) s.intensity = 110 * floodScale * flood; extras.masts.lens.color.set(flood > 0.05 ? 0xfff3d6 : 0x333333);
     lampsOn = flood; for (const l of lamps) { if (l.isMaterial) l.emissiveIntensity = l.userData.night * smooth(0.3, 0.9, dark); else l.material.emissiveIntensity = 0.2 + 2.2 * flood; }
   }
   let acc = 0;

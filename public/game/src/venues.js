@@ -181,18 +181,24 @@ function city(ctx) {
   // the painted skyline, all round
   const band = new THREE.TextureLoader().load(ctx.asset('city-band.jpg')); band.colorSpace = THREE.SRGBColorSpace; band.wrapS = THREE.RepeatWrapping; band.repeat.x = -1;
   const sky = new THREE.Mesh(new THREE.CylinderGeometry(520, 520, 240, 64, 1, true), new THREE.MeshBasicMaterial({ map: band, side: THREE.BackSide, fog: false, transparent: true }));
-  sky.position.y = 40; g.add(sky);
-  // towers between, their windows lit
-  const winTex = canvasTex(128, 256, (q, w, h) => { q.fillStyle = '#0d1428'; q.fillRect(0, 0, w, h); for (let y = 4; y < h; y += 10) for (let x = 4; x < w; x += 10) if (rnd() < 0.45) { q.fillStyle = rnd() < 0.7 ? '#ffd48a' : '#8fe8ff'; q.fillRect(x, y, 5, 6); } });
-  winTex.wrapS = winTex.wrapT = THREE.RepeatWrapping; const towerM = new THREE.MeshStandardMaterial({ map: winTex, emissive: 0xffffff, emissiveMap: winTex, emissiveIntensity: 0.75, roughness: 0.6 });
+  sky.position.y = 40; g.add(sky); ctx.dayFade.push(sky.material);
+  // towers between the platform and the painted skyline: dark glass by day, floor after floor lit at night, light strips up the corners
+  const floors = canvasTex(128, 512, (q, w, h) => { q.fillStyle = '#000'; q.fillRect(0, 0, w, h);
+    for (let y = 0, f = 0; y < h; y += 16, f++) { if (rnd() < 0.22) continue; const warm = rnd() < 0.75; for (let x = 4; x < w; x += 12) if (rnd() < 0.9) { q.fillStyle = warm ? '#ffd9a0' : '#a8ecff'; q.fillRect(x, y + 5, 8, 7); } } });
+  floors.wrapS = floors.wrapT = THREE.RepeatWrapping;
+  const glass = new THREE.MeshStandardMaterial({ color: 0x9db3cf, metalness: 0.35, roughness: 0.32, emissive: 0xffffff, emissiveMap: floors, emissiveIntensity: 0 }); glass.userData.night = 1.3; ctx.lamps.push(glass);
+  const strip = new THREE.MeshBasicMaterial({ color: 0x6fe8ff, toneMapped: false, fog: false });
   seed = 31;
-  for (let i = 0; i < 60; i++) { const a = rnd() * TAU, r = 130 + rnd() * 240, w = 12 + rnd() * 20, h = 50 + rnd() * 120;
-    const geo = new THREE.BoxGeometry(w, h, w), uv = geo.attributes.uv; for (let j = 0; j < uv.count; j++) uv.setXY(j, uv.getX(j) * w / 12, uv.getY(j) * h / 24);
-    const t = new THREE.Mesh(geo, towerM); t.position.set(Math.cos(a) * r, -60 + h / 2, Math.sin(a) * r); g.add(t);
-    if (rnd() < 0.3) { const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.3, w * 0.35, 12, 8), glow); cap.position.set(t.position.x, -60 + h + 6, t.position.z); g.add(cap); } }
+  for (let i = 0; i < 30; i++) { const a = (i / 30) * TAU + (rnd() - 0.5) * 0.18, r = 200 + rnd() * 200, w = 16 + rnd() * 22, h = 90 + rnd() * 170, round = rnd() < 0.3;
+    const geo = round ? new THREE.CylinderGeometry(w * 0.5, w * 0.58, h, 24, 1) : new THREE.BoxGeometry(w, h, w * (0.7 + rnd() * 0.5)), uv = geo.attributes.uv;
+    for (let j = 0; j < uv.count; j++) uv.setXY(j, uv.getX(j) * (round ? w * 1.6 : w) / 14, uv.getY(j) * h / 30);
+    const t = new THREE.Mesh(geo, glass); t.position.set(Math.cos(a) * r, -60 + h / 2, Math.sin(a) * r); t.rotation.y = rnd() * TAU; g.add(t);
+    if (!round && rnd() < 0.6) for (const sx of [-1, 1]) { const s = new THREE.Mesh(new THREE.BoxGeometry(0.6, h, 0.6), strip); s.position.set(sx * w / 2, 0, w * 0.35); t.add(s); }
+    if (rnd() < 0.35) { const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.3, w * 0.3, 16, 8), glow); cap.position.set(t.position.x, -60 + h + 8, t.position.z); g.add(cap); } }
   // the city floor far below, a lit grid
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(1600, 1600), new THREE.MeshBasicMaterial({ map: canvasTex(512, 512, (q, w, h) => { q.fillStyle = '#070b18'; q.fillRect(0, 0, w, h); q.strokeStyle = 'rgba(79,224,255,.35)'; q.lineWidth = 2; for (let k = 0; k <= w; k += 64) { q.beginPath(); q.moveTo(k, 0); q.lineTo(k, h); q.stroke(); q.beginPath(); q.moveTo(0, k); q.lineTo(w, k); q.stroke(); } }, [40, 40]) }));
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(1600, 1600), new THREE.MeshBasicMaterial({ map: canvasTex(512, 512, (q, w, h) => { q.fillStyle = '#5a6a86'; q.fillRect(0, 0, w, h); q.strokeStyle = 'rgba(79,224,255,.35)'; q.lineWidth = 2; for (let k = 0; k <= w; k += 64) { q.beginPath(); q.moveTo(k, 0); q.lineTo(k, h); q.stroke(); q.beginPath(); q.moveTo(0, k); q.lineTo(w, k); q.stroke(); } }, [40, 40]) }));
   floor.rotation.x = -Math.PI / 2; floor.position.y = -60; g.add(floor);
+  ctx.dayTint.push([floor.material, 0xc4d0e2, 0x161d30]);   // hazy streets far below by day, dark at night
   // holographic boards and flying craft
   const holoTex = canvasTex(512, 256, (q, w, h) => { q.fillStyle = 'rgba(10,40,70,.35)'; q.fillRect(0, 0, w, h); q.strokeStyle = '#4fe0ff'; q.lineWidth = 6; q.strokeRect(8, 8, w - 16, h - 16);
     q.fillStyle = '#e8742a'; q.font = 'bold 72px system-ui, sans-serif'; q.textAlign = 'center'; q.textBaseline = 'middle'; q.fillText('HOOP DREAMS', w / 2, h / 2 - 14); q.fillStyle = '#9fe9ff'; q.font = '30px system-ui, sans-serif'; q.fillText('five cages · ten balls', w / 2, h / 2 + 50); });
@@ -203,7 +209,7 @@ function city(ctx) {
     const l = new THREE.Mesh(new THREE.SphereGeometry(0.35, 8, 6), i % 3 ? new THREE.MeshBasicMaterial({ color: 0x8fe8ff }) : lightM); l.position.x = -2.4; c.add(l);
     c.userData = { r: 60 + rnd() * 160, y: 15 + rnd() * 60, s: (0.03 + rnd() * 0.05) * (rnd() < 0.5 ? 1 : -1), a: rnd() * TAU }; g.add(c); crafts.push(c); }
   ctx.onUpdate((dt) => { for (const c of crafts) { const u = c.userData; u.a += u.s * dt; c.position.set(Math.cos(u.a) * u.r, u.y, Math.sin(u.a) * u.r); c.rotation.y = -u.a + (u.s > 0 ? -Math.PI / 2 : Math.PI / 2); } });
-  ctx.camShift = { hub: [9, 15, -32] };
+  ctx.camShift = { hub: [9, 15, -32] }; ctx.floodScale = 0.45; ctx.masts = false;   // the platform's own lights; no poles on it
 }
 
 export const VENUES = {

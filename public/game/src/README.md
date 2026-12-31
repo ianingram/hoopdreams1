@@ -24,3 +24,6 @@ model exported from the 3D Builds design, meshopt-compressed.
 
 - On foot (`avatar.js`, `moves.json`): you walk, jog and sprint round the ring (W A S D or arrows, Shift to sprint, Space to jump; a thumb stick on the left of a touch screen), the camera following over your shoulder. Step up to a cage and press E (or tap the prompt) to play it; afterwards you step back out in front of it. A new best or a five-in-a-row round ends with a little dance.
 - The moves are from the Universal Animation Library by Quaternius (CC0 1.0, see UAL-LICENSE.txt), retargeted onto our player's skeleton by `tools/retarget/bake.js` (both rigs matched in a T-pose, then each bone's turn carried across). The gaits blend by speed on one shared step and play at the rate of his real speed.
+
+- Casual kit (`outfits.js`): tees, a track top, sweatshirts, long sleeves, joggers, shorts, a cap and a headband, grown from the body's own skin and the jersey (pushed out along the normals, on the same bones and weights), so the clothes move exactly with the player. Each cage's player and you have their own look.
+- Future city: glass towers between the platform and the painted skyline, floor after floor lit at night, light strips up the corners; the painting fades back by day; no floodlight poles on the platform.

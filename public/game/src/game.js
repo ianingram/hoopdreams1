@@ -106,7 +106,7 @@ export async function start(host, ui) {
     const look = {};
     const ctx = {
       group: venueGroup,
-      lamps: [], glow: [], indoor: false, night: null,
+      lamps: [], glow: [], dayFade: [], dayTint: [], indoor: false, night: null, floodScale: 1, masts: true,
       sky(top, bottom, glow) { if (sky) scene.remove(sky); sky = skyDome(top, bottom, glow); scene.add(sky); look.sky = [top, bottom, glow]; },
       light(o) { Object.assign(look, o); hemi.intensity = o.hemi; hemi.color.set(o.hemiSky || 0xffffff); hemi.groundColor.set(o.hemiGround || 0x8f8a80);
         sun.intensity = o.sun; sun.color.set(o.sunColor || 0xffffff); sun.position.set(...(o.sunPos || [-22, 40, 26]));
@@ -121,7 +121,7 @@ export async function start(host, ui) {
       set camShift(v) { venueCam = v; },
     };
     VENUES[k].build(ctx); game.venue = k; game.profile.venue = k; saveProfile(); game.indoor = ctx.indoor;
-    daylight.venue({ base: look, sky, outdoor: !ctx.indoor, night: ctx.night, lamps: ctx.lamps, group: venueGroup, indoorGlow: ctx.glow }); SND.setVenue(k);
+    daylight.venue({ base: look, sky, outdoor: !ctx.indoor, night: ctx.night, lamps: ctx.lamps, group: venueGroup, indoorGlow: ctx.glow, dayFade: ctx.dayFade, dayTint: ctx.dayTint, floodScale: ctx.floodScale, masts: ctx.masts }); SND.setVenue(k);
     fx.venue(ctx.indoor); game.glowMats = ctx.glow.map(m => m.material);
     if (avatar) avatar.setBounds({ park: { r: 33 }, mall: { r: 34 }, ship: { x: 30, z: 66 }, city: { r: 29.5 } }[k] || { r: 30 });
     if (boards && game.mode === 'hub') boards.hub(game.profile.best, VENUES[k].name);

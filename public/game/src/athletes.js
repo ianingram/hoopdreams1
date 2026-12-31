@@ -3,6 +3,7 @@
    on top of them: two-bone reaches for the arms and legs, a twist and lean of the spine. Every motion has a release
    moment; the game launches the ball from the hand at that instant. */
 import * as THREE from 'three';
+import { dress, OUTFITS } from './outfits.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x)), ss = k => k * k * (3 - 2 * k), lerp = (a, b, k) => a + (b - a) * k;
@@ -55,8 +56,9 @@ export function makeAthletes(scene, gltf, CAGES, ORDER) {
   for (const k of ORDER) {
     const c = CAGES[k], S = SET[k], m = cloneSkinned(gltf.scene), bones = {};
     m.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false;
-        if (S.tint !== null && o.material && /jersey|shorts/i.test(o.material.name || '')) { o.material = o.material.clone(); o.material.map = null; o.material.color.set(S.tint); o.material.needsUpdate = true; } }
+      }
       if (o.isBone) bones[o.name] = o; });
+    dress(m, OUTFITS[k]);                 // casual kit instead of the jersey
     const root = new THREE.Group(); root.add(m); scene.add(root);
     const mixer = new THREE.AnimationMixer(m), clip = n => gltf.animations.find(a => a.name === n);
     const idle = mixer.clipAction(clip('Idle')); idle.play(); idle.time = Math.random() * 2.5;

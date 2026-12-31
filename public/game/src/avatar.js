@@ -3,6 +3,7 @@
    its skeleton (moves.json). Walking, jogging and sprinting blend by speed, all three kept on one shared step so the
    feet never stutter as they cross over, and each played at the rate that matches how fast he is actually going. */
 import * as THREE from 'three';
+import { dress, OUTFITS } from './outfits.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -11,9 +12,9 @@ const GAIT = { walk: 1.5, jog: 3.4, sprint: 6.0 };
 
 export function makeAvatar(scene, gltf, moves, CAGES, ORDER, ringRoot, others = []) {
   const m = cloneSkinned(gltf.scene), bones = {};
-  m.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false;
-      if (o.material && /jersey|shorts/i.test(o.material.name || '')) { o.material = o.material.clone(); o.material.map = null; o.material.color.set(0x1d2a52); o.material.needsUpdate = true; } }
+  m.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; }
     if (o.isBone) bones[o.name] = o; });
+  dress(m, OUTFITS.you);
   const root = new THREE.Group(); root.add(m); scene.add(root);
   m.updateMatrixWorld(true); const top = bones.HeadTop_End.getWorldPosition(new THREE.Vector3()).y; m.scale.setScalar(1.88 / top);
   // the model faces +z; root.rotation.y is his heading
