@@ -108,6 +108,7 @@ export async function start(host, ui) {
       group: venueGroup,
       lamps: [], glow: [], dayFade: [], dayTint: [], indoor: false, night: null, floodScale: 1, masts: true,
       sky(top, bottom, glow) { if (sky) scene.remove(sky); sky = skyDome(top, bottom, glow); scene.add(sky); look.sky = [top, bottom, glow]; },
+      skyMesh() { return sky; },
       light(o) { Object.assign(look, o); hemi.intensity = o.hemi; hemi.color.set(o.hemiSky || 0xffffff); hemi.groundColor.set(o.hemiGround || 0x8f8a80);
         sun.intensity = o.sun; sun.color.set(o.sunColor || 0xffffff); sun.position.set(...(o.sunPos || [-22, 40, 26]));
         scene.fog = o.fog ? new THREE.Fog(o.fog[0], o.fog[1], o.fog[2]) : null; renderer.toneMappingExposure = o.exposure || 1; },

@@ -12,16 +12,34 @@ const clearOfStrip = (x, z, pad = 4) => { // keep things off the pitching strip 
   const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / L2)), px = ax + dx * t, pz = az + dz * t; return Math.hypot(x - px, z - pz) > 5.35 + pad; };
 
 function skyDome(top, bottom, glow) {
+  /* (31 Dec) a painted sky can lie in the dome: its clouds keep their painted shapes, and the active sky relights them, each
+     colour taken by the ratio of the sky now to the venue's own day sky at that height; the band turns so its painted sun
+     stands where the real sun is */
   const m = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false,
-    uniforms: { a: { value: new THREE.Color(top) }, b: { value: new THREE.Color(bottom) }, g: { value: new THREE.Color(glow || bottom) } },
+    uniforms: { a: { value: new THREE.Color(top) }, b: { value: new THREE.Color(bottom) }, g: { value: new THREE.Color(glow || bottom) },
+      da: { value: new THREE.Color(top) }, db: { value: new THREE.Color(bottom) }, dg: { value: new THREE.Color(glow || bottom) },
+      pt: { value: null }, pk: { value: 0 }, pz: { value: 0.07 }, ps: { value: 0.97 }, pu: { value: 0 }, saz: { value: 0 } },
     vertexShader: 'varying vec3 p; void main(){ p = normalize(position); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }',
-    fragmentShader: 'uniform vec3 a; uniform vec3 b; uniform vec3 g; varying vec3 p; void main(){ float h = clamp(p.y,0.,1.); vec3 c = mix(b, a, pow(h,0.55)); c = mix(c, g, exp(-h*9.)*0.6); gl_FragColor = vec4(c,1.); }' });
-  const s = new THREE.Mesh(new THREE.SphereGeometry(900, 32, 16), m); s.renderOrder = -2; return s;
+    fragmentShader: `uniform vec3 a, b, g, da, db, dg; uniform sampler2D pt; uniform float pk, pz, ps, pu, saz; varying vec3 p;
+      vec3 grad(vec3 A, vec3 B, vec3 G, float h) { vec3 c = mix(B, A, pow(h, 0.55)); return mix(c, G, exp(-h * 9.) * 0.6); }
+      void main(){ float h = clamp(p.y, 0., 1.); vec3 c = grad(a, b, g, h);
+        if (pk > 0.0) { float el = asin(clamp(p.y, -1., 1.)), v = pz + el / ps;
+          if (v > 0.0 && v < 1.0) { float u = fract((atan(p.x, -p.z) - saz) / 6.2831853 + pu);
+            vec3 paint = texture2D(pt, vec2(u, v)).rgb, ratio = c / max(grad(da, db, dg, h), vec3(0.03));
+            float k = pk * smoothstep(1.0, 0.8, v) * smoothstep(-0.02, 0.01, el); c = mix(c, paint * ratio, k); } }
+        gl_FragColor = vec4(c, 1.); }` });
+  const s = new THREE.Mesh(new THREE.SphereGeometry(900, 48, 24), m); s.renderOrder = -2; return s;
 }
+/* lay a painted sky band in the dome: file, the band's horizon (texture v from the bottom), its height in radians, and
+   where across it the painted sun stands */
+const AFTERNOON = { file: 'sky/afternoon.jpg', hz: 1 - 590 / 633, span: 633 / 4096 * TAU, sunU: 0.8 };   // the Cape's afternoon (Moon Racer cape-sky-afternoon.jpg)
+function paintedSky(ctx, o = AFTERNOON) { skyPaint(ctx.skyMesh(), ctx.asset(o.file), o); }
+function skyPaint(sky, url, o) { new THREE.TextureLoader().load(url, t => { t.colorSpace = THREE.SRGBColorSpace; t.wrapS = THREE.RepeatWrapping; t.anisotropy = 8;
+  const U = sky.material.uniforms; U.pt.value = t; U.pz.value = o.hz; U.ps.value = o.span; U.pu.value = o.sunU; U.pk.value = 1; }); }
 
 /* ---------------------------------------------------------------- the city park */
 function park(ctx) {
-  const g = ctx.group; ctx.sky(0x7fb2e0, 0xdbe9f3); ctx.light({ hemi: 1.35, sun: 2.4, sunPos: [-22, 40, 26], fog: [0xdbe9f3, 70, 320], exposure: 1 });
+  const g = ctx.group; ctx.sky(0x7fb2e0, 0xdbe9f3); ctx.light({ hemi: 1.35, sun: 2.4, sunPos: [-22, 40, 26], fog: [0xdbe9f3, 70, 320], exposure: 1 }); paintedSky(ctx);
   ctx.ground(0x6f9a55, canvasTex(512, 512, (q, w, h) => { q.fillStyle = '#6f9a55'; q.fillRect(0, 0, w, h); for (let i = 0; i < 9000; i++) { q.fillStyle = `rgba(${40 + rnd() * 60},${90 + rnd() * 60},${30 + rnd() * 40},.5)`; q.fillRect(rnd() * w, rnd() * h, 2, 3); } }, [120, 120]));
   // paths: a ring walk round the slab and two paths off it
   const path = new THREE.MeshStandardMaterial({ color: 0xcdbf9f, roughness: 1 });
@@ -115,7 +133,7 @@ function mall(ctx) {
 
 /* ---------------------------------------------------------------- the cruise ship */
 function ship(ctx) {
-  const g = ctx.group; ctx.sky(0x3f7fc8, 0xf2d7b0, 0xffc58a); ctx.light({ hemi: 1.1, hemiSky: 0xcfe2ff, hemiGround: 0x6a7f99, sun: 2.6, sunColor: 0xffe1b8, sunPos: [-40, 28, -30], fog: [0xd9cfc0, 160, 900], exposure: 1.02 });
+  const g = ctx.group; ctx.sky(0x3f7fc8, 0xf2d7b0, 0xffc58a); ctx.light({ hemi: 1.1, hemiSky: 0xcfe2ff, hemiGround: 0x6a7f99, sun: 2.6, sunColor: 0xffe1b8, sunPos: [-40, 28, -30], fog: [0xd9cfc0, 160, 900], exposure: 1.02 }); paintedSky(ctx);
   const W = 72, L = 150, deckY = 0;
   // teak deck
   ctx.ground(0xb78a5c, canvasTex(512, 512, (q, w, h) => { q.fillStyle = '#b5885a'; q.fillRect(0, 0, w, h);
@@ -265,7 +283,8 @@ function midtown(ctx, g, buf) {
 function city(ctx) {
   const g = ctx.group; ctx.sky(0x4f86d0, 0xcbd6e6, 0xf2c9a8); ctx.light({ hemi: 1.05, hemiSky: 0xdfe8ff, hemiGround: 0x3a4260, sun: 2.2, sunColor: 0xfff0dc, sunPos: [30, 50, -20], fog: [0xc3cede, 400, 5200], exposure: 1.0 });
   ctx.night = { sky: [0x060b1f, 0x1c2a58, 0x5b3d7a], hemi: 0.55, hemiSky: 0x7a9cff, hemiGround: 0x1a1030, fog: 0x1a2148, exposure: 1.1 };
-  ctx.ground(null); ctx.far = 12000;   // no ground of the venue's own: the slab stands on a platform over the city
+  ctx.ground(null); ctx.far = 12000;
+  paintedSky(ctx);   // no ground of the venue's own: the slab stands on a platform over the city
   const PR = 31;
   const plat = new THREE.Mesh(new THREE.CylinderGeometry(PR, PR * 0.55, 9, 96), new THREE.MeshStandardMaterial({ color: 0x2a3348, roughness: 0.5, metalness: 0.4 })); plat.position.y = -4.52; plat.receiveShadow = true; g.add(plat);
   const deck = new THREE.Mesh(new THREE.CircleGeometry(PR, 96), new THREE.MeshStandardMaterial({ color: 0x2c3550, roughness: 0.35, metalness: 0.5 })); deck.rotation.x = -Math.PI / 2; deck.position.y = 0.004; deck.receiveShadow = true; g.add(deck);

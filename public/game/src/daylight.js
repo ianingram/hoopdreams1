@@ -68,7 +68,7 @@ export function makeDaylight({ scene, renderer, hemi, sun }) {
     const top = C(n.sky[0]).lerp(C(base.sky[0]), day).lerp(C(0x3a4f90), warm * 0.55);
     const bot = C(n.sky[1]).lerp(C(base.sky[1]), day).lerp(C(0xffa064), warm * 0.85);
     const glow = C(n.sky[2]).lerp(C(base.sky[2] ?? base.sky[1]), day).lerp(C(0xff7a3c), warm);
-    if (sky) { sky.material.uniforms.a.value.copy(top); sky.material.uniforms.b.value.copy(bot); sky.material.uniforms.g.value.copy(glow); }
+    if (sky) { sky.material.uniforms.a.value.copy(top); sky.material.uniforms.b.value.copy(bot); sky.material.uniforms.g.value.copy(glow); if (sky.material.uniforms.saz) sky.material.uniforms.saz.value = az; }
     if (!outdoor) {          // the mall: lit inside either way; the shops glow more at night
       hemiBase = base.hemi * (0.8 + 0.2 * day); sun.intensity = base.sun * (0.2 + 0.8 * day);
       for (const g of extras.glow) g.material.emissiveIntensity = (g.userData.e0 ?? (g.userData.e0 = g.material.emissiveIntensity)) * (1 + 1.2 * (1 - day));
