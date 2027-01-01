@@ -260,7 +260,7 @@ function ship(ctx) {
     const bulbM = new THREE.MeshStandardMaterial({ color: 0xfff1d0, emissive: 0xffc77a, emissiveIntensity: 0, roughness: 0.3 }); bulbM.userData.night = 3.2; ctx.lamps.push(bulbM);
     const bI = new THREE.InstancedMesh(new THREE.SphereGeometry(0.07, 8, 6), bulbM, bulbs.length); bulbs.forEach((p, i) => { M.makeTranslation(...p); bI.setMatrixAt(i, M); }); g.add(bI);
     // round the pool: urns with clipped topiary at its corners and along the loungers
-    const urns = [[-9.5, -62.5], [9.5, -62.5], [-9.5, -37.5], [9.5, -37.5], [-14, -50], [14, -50], [-24, 30], [-12, 30], [12, 30], [24, 30]].map(([x, z]) => ({ p: [x, 0, z], h: 1.0, r: rnd() * TAU }));
+    const urns = [[-9.5, -62.5], [9.5, -62.5], [-9.5, -37.5], [9.5, -37.5], [-14, -50], [14, -50], [-24, 34], [-12, 34], [12, 34], [24, 34]].map(([x, z]) => ({ p: [x, 0, z], h: 1.0, r: rnd() * TAU }));
     plant(ctx, 'garden/urn.glb', urns).then(() => plant(ctx, 'garden/tree-cypress.glb', urns.map(u => ({ p: [u.p[0], 0.9, u.p[2]], h: 1.7, r: u.r }))));   // clipped cypress cones in the urns
   }
   /* ---- cabanas round the ring (31 Dec 2026, Ian: "this is a luxury ship ... there should be cabanas on the deck
@@ -269,7 +269,7 @@ function ship(ctx) {
      sides and gathered at the front posts, a teak daybed with a white mattress and cushions, a side table with a lantern
      that is lit at night. They leave the pitching lane clear. */
   {
-    const CR = 25.2, CW = 3.3, CD = 3.0, CH = 2.6, STEP = 11.2;
+    const CR = 28.25, CW = 3.3, CD = 3.0, CH = 2.6, STEP = 10;   // (Ian: "move them back 10 feet")
     const teakM = new THREE.MeshStandardMaterial({ color: 0x80532e, roughness: 0.5 }), canvasM = new THREE.MeshStandardMaterial({ color: 0xf6f2ea, roughness: 0.9, side: THREE.DoubleSide });
     const drapeM = new THREE.MeshStandardMaterial({ color: 0xf1ece2, roughness: 0.95, side: THREE.DoubleSide }), matM = new THREE.MeshStandardMaterial({ color: 0xfbf8f2, roughness: 0.95 });
     const cushM = [new THREE.MeshStandardMaterial({ color: 0x1f3557, roughness: 0.9 }), new THREE.MeshStandardMaterial({ color: 0xe0775a, roughness: 0.9 })];
