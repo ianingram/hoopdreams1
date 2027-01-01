@@ -138,7 +138,7 @@ function mall(ctx) {
 /* ---------------------------------------------------------------- the cruise ship */
 function ship(ctx) {
   const g = ctx.group; ctx.sky(0x3f7fc8, 0xf2d7b0, 0xffc58a); ctx.light({ hemi: 1.1, hemiSky: 0xcfe2ff, hemiGround: 0x6a7f99, sun: 2.6, sunColor: 0xffe1b8, sunPos: [-40, 28, -30], fog: [0xd9cfc0, 160, 900], exposure: 1.02 }); paintedSky(ctx);
-  const W = 72, L = 150, deckY = 0;
+  const W = 72, L = 150, deckY = 0; ctx.far = 2600;   // the sea runs out to the horizon
   // teak deck
   ctx.ground(0xb78a5c, canvasTex(512, 512, (q, w, h) => { q.fillStyle = '#b5885a'; q.fillRect(0, 0, w, h);
     for (let y = 0; y < h; y += 16) { q.fillStyle = `rgba(${120 + rnd() * 40},${80 + rnd() * 30},${45 + rnd() * 20},.35)`; q.fillRect(0, y, w, 14); q.fillStyle = 'rgba(40,28,18,.8)'; q.fillRect(0, y + 14, w, 2); }

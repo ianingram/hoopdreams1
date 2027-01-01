@@ -472,6 +472,7 @@ export async function start(host, ui) {
       if (Math.ceil(game.clock.left) < before && game.clock.left > 0) SND.play('tick'); if (ui.clock) ui.clock(game.clock); if (game.clock.left <= 0) shotClock(); }
     if (game.run && ui.runTick && frameNo % 6 === 0) ui.runTick(game.run, game.run.t0 ? (now - game.run.t0) / 1000 : 0, game);
     if (game.mode === 'hub') ui.labels(k => { const q = tops[k].clone().project(cam); return q.z > 1 ? null : [(q.x + 1) / 2 * host.clientWidth, (1 - q.y) / 2 * host.clientHeight]; });
+    if (sky) sky.position.copy(cam.position);   // the dome goes with the eye, so its far side is never clipped (it showed as a black dome)
     renderer.render(scene, cam);
   });
 
