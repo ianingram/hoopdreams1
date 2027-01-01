@@ -269,7 +269,7 @@ function ship(ctx) {
      sides and gathered at the front posts, a teak daybed with a white mattress and cushions, a side table with a lantern
      that is lit at night. They leave the pitching lane clear. */
   {
-    const CR = 28.25, CW = 3.3, CD = 3.0, CH = 2.6, STEP = 10;   // (Ian: "move them back 10 feet")
+    const CR = 28.25, CW = 3.3, CD = 3.0, CH = 2.6;   // (Ian: "move them back 10 feet")
     const teakM = new THREE.MeshStandardMaterial({ color: 0x80532e, roughness: 0.5 }), canvasM = new THREE.MeshStandardMaterial({ color: 0xf6f2ea, roughness: 0.9, side: THREE.DoubleSide });
     const drapeM = new THREE.MeshStandardMaterial({ color: 0xf1ece2, roughness: 0.95, side: THREE.DoubleSide }), matM = new THREE.MeshStandardMaterial({ color: 0xfbf8f2, roughness: 0.95 });
     const cushM = [new THREE.MeshStandardMaterial({ color: 0x1f3557, roughness: 0.9 }), new THREE.MeshStandardMaterial({ color: 0xe0775a, roughness: 0.9 })];
@@ -293,7 +293,7 @@ function ship(ctx) {
     const backPillows = mergeGeometries([-0.7, 0, 0.7].map(x => pillow(0.62, 0.48, x, 0.86, -1.1, -0.35, 0)));
     const accent = [mergeGeometries([pillow(0.42, 0.4, -0.45, 0.8, -0.9, -0.5, 0.25)]), mergeGeometries([pillow(0.42, 0.4, 0.45, 0.8, -0.9, -0.5, -0.25)])];
     const lantern = new THREE.CylinderGeometry(0.1, 0.12, 0.3, 10).translate(CW / 2 - 0.45, 0.75, CD / 2 - 0.55);
-    const spots = []; for (let a = -180; a < 180; a += STEP) { const d = ((a - 162 + 540) % 360) - 180; if (Math.abs(d) < 24) continue; spots.push(a * Math.PI / 180); }
+    const N = 21, ARC = 360 - 48, spots = []; for (let i = 0; i < N; i++) spots.push((162 + 24 + (i + 0.5) * ARC / N) * Math.PI / 180);   // (Ian: "too many cabanas, remove 10, keep good spacing") 21, evenly round the ring, the pitching lane clear
     const parts = [[posts, teakM], [frame, teakM], [roof, canvasM], [valance, canvasM], [curtains, drapeM], [mattress, matM], [backPillows, matM], [accent[0], cushM[0]], [accent[1], cushM[1]], [lantern, lampM]];
     const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S1 = new THREE.Vector3(1, 1, 1);
     for (const [geo, mat] of parts) { const im = new THREE.InstancedMesh(geo, mat, spots.length); im.castShadow = mat !== lampM; im.receiveShadow = true;
