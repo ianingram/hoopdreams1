@@ -44,3 +44,7 @@ Ian: "we can use some sky and cloud painting." The sky dome now holds a painted 
 ## The active sky (31 Dec 2026)
 
 Ian: "we have the active sky where the sun goes down and the sky changes colors, we can use this here." Outdoor venues now use Moon Racer's active sky (SKY_KF from grounds.html). The zenith colour, the horizon colour and the glow round the sun all follow the sun's real height over New York, and the glow gathers toward the sun itself, gold and rose low in the west at sunset. There's a sun disc as well. The painted clouds are relit by it: near the setting sun they burn orange, and on the far side they go dusky blue. Night is the deep near-black of the KF table, with the stars.
+
+## The ship's rooftop garden (31 Dec 2026)
+
+Ian: "build out the deck a little more, in a rooftop garden style ... orange trees, planters, double railings, on the edge of the ship." A timber planter with a lawn top now runs along the ship's edge, from the stern deckhouse round the bow. It holds orange trees every 4.5 m with shrubs between them. A second railing (top and middle rail) runs on its deck side, and the ship's own railing got a middle rail too, so the trees stand between two double rails. Festoon lights hang on poles along the inner rail and come on at dusk. Urns with clipped cypress stand round the pool and along the aft terrace. Models are planted as instanced meshes (plant() in venues.js: each part is one draw however many are planted). Credits: garden/CREDITS.md.

@@ -2,6 +2,8 @@
    things around the slab (which reaches 18.4 m from the centre, and 26 m along the pitching strip) and sets the sky,
    the light and the ground. Unlocked as the player's level rises. */
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 
 const TAU = Math.PI * 2;
 function canvasTex(w, h, draw, repeat) { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
@@ -135,6 +137,30 @@ function mall(ctx) {
   for (let i = 0; i < 8; i++) { const a = i / 8 * TAU, l = new THREE.PointLight(0xffe2b8, 40, 30, 2); l.position.set(Math.cos(a) * 30, H1 - 0.4, Math.sin(a) * 30); g.add(l); }
 }
 
+/* ---- planting from models (31 Dec 2026): each model is loaded once (meshopt and webp allowed) and set out as instanced
+   meshes, one draw per part however many are planted. list: [{ p: [x, y, z], h (height in m), r (turn) }]. A model
+   made for the far distance (Verona's trees carry a "far" card tree) keeps only its near tree; unlit materials are lit. */
+const GLB = {}, gltfLoader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+function glb(url) { return GLB[url] || (GLB[url] = new Promise((ok, no) => gltfLoader.load(url, ok, undefined, no))); }
+function plant(ctx, file, list, opt = {}) {
+  const g = ctx.group;
+  return glb(ctx.asset(file)).then(gl => { if (!g.parent && !ctx.group.parent) return;
+    const root = gl.scene; root.updateMatrixWorld(true); const box = new THREE.Box3(); const parts = [];
+    root.traverse(o => { if (!o.isMesh || /far/i.test(o.name) || /far/i.test(o.parent && o.parent.name || '')) return; parts.push(o); box.expandByObject(o); });
+    const size = box.getSize(new THREE.Vector3()), foot = new THREE.Vector3((box.min.x + box.max.x) / 2, box.min.y, (box.min.z + box.max.z) / 2);
+    const M = new THREE.Matrix4(), S = new THREE.Matrix4(), T = new THREE.Matrix4();
+    for (const part of parts) {
+      let mat = part.material; if (mat.isMeshBasicMaterial) mat = new THREE.MeshLambertMaterial({ map: mat.map, color: mat.color, transparent: mat.transparent, alphaTest: mat.alphaTest, side: mat.side });
+      if (opt.tint) { mat = mat.clone(); mat.color.multiply(new THREE.Color(opt.tint)); }
+      let geo = part.geometry; if (!geo.attributes.normal && !mat.isMeshBasicMaterial) { geo = geo.clone(); geo.computeVertexNormals(); }
+      const im = new THREE.InstancedMesh(geo, mat, list.length); im.castShadow = !!opt.shadow; im.receiveShadow = false; im.frustumCulled = false;
+      list.forEach((it, i) => { const k = (it.h || opt.h || size.y) / size.y;
+        T.makeTranslation(-foot.x, -foot.y, -foot.z); S.makeRotationY(it.r || 0).scale(new THREE.Vector3(k, k, k)); M.makeTranslation(...it.p).multiply(S).multiply(T).multiply(part.matrixWorld);
+        im.setMatrixAt(i, M); });
+      im.instanceMatrix.needsUpdate = true; g.add(im); }
+    return size; }).catch(e => console.log('[hoop dreams] no ' + file + ': ' + e.message));
+}
+
 /* ---------------------------------------------------------------- the cruise ship */
 function ship(ctx) {
   const g = ctx.group; ctx.sky(0x3f7fc8, 0xf2d7b0, 0xffc58a); ctx.light({ hemi: 1.1, hemiSky: 0xcfe2ff, hemiGround: 0x6a7f99, sun: 2.6, sunColor: 0xffe1b8, sunPos: [-40, 28, -30], fog: [0xd9cfc0, 160, 900], exposure: 1.02 }); paintedSky(ctx);
@@ -180,6 +206,62 @@ function ship(ctx) {
   // a far coastline
   const land = new THREE.MeshStandardMaterial({ color: 0x6f8a78, roughness: 1 });
   for (let i = 0; i < 9; i++) { const h = 30 + rnd() * 60, m = new THREE.Mesh(new THREE.ConeGeometry(60 + rnd() * 60, h, 7), land); const a = 0.7 + i * 0.12; m.position.set(Math.cos(a) * 1100, -12 + h / 2 - 8, Math.sin(a) * 1100); g.add(m); }
+  /* ---- the garden on the edge of the ship (31 Dec 2026, Ian: "build out the deck a little more, in a rooftop garden
+     style ... orange trees, planters, double railings, on the edge of the ship"). A timber planter runs all along the rail
+     from the stern deckhouse round the bow, orange trees in it with shrubs between, and a second railing on its deck side,
+     so the trees stand between two rails. Round the pool, urns with clipped topiary; along the inner rail, festoon lights
+     that come on at dusk. */
+  {
+    const edge = hullShape.getSpacedPoints(900).map(p => new THREE.Vector2(p.x, p.y)), n = edge.length - 1, ZMAX = L / 2 - 40;
+    const at = (i, off) => { const a = edge[(i - 1 + n) % n], b = edge[(i + 1) % n], t = new THREE.Vector2(b.x - a.x, b.y - a.y).normalize();
+      let nx = -t.y, nz = t.x; if (nx * -edge[i].x + nz * -edge[i].y < 0) { nx = -nx; nz = -nz; }   // the normal that points in
+      return [edge[i].x + nx * off, edge[i].y + nz * off]; };
+    const inGarden = i => edge[i].y < ZMAX;
+    // the planter: an outer wall, an inner wall, a timber cap on each, and the soil, as strips along the edge
+    const P1 = 0.35, P2 = 2.55, PH = 0.85, pos = [], uv = [], idx = [], soilP = [], soilI = [], soilUV = [];
+    let run = 0;
+    for (let i = 0; i < n; i++) { if (!inGarden(i) || !inGarden(i + 1)) continue;
+      const [ax, az] = at(i, P1), [bx, bz] = at(i + 1, P1), [cx, cz] = at(i, P2), [dx, dz] = at(i + 1, P2), L1 = Math.hypot(bx - ax, bz - az);
+      for (const [x0, z0, x1, z1] of [[ax, az, bx, bz], [dx, dz, cx, cz]]) { const v0 = pos.length / 3; pos.push(x0, 0, z0, x1, 0, z1, x1, PH, z1, x0, PH, z0); uv.push(run, 0, run + L1, 0, run + L1, PH, run, PH); idx.push(v0, v0 + 1, v0 + 2, v0, v0 + 2, v0 + 3); }
+      const s0 = soilP.length / 3; soilP.push(ax, PH - 0.08, az, bx, PH - 0.08, bz, dx, PH - 0.08, dz, cx, PH - 0.08, cz); soilUV.push(run / 3, 0, (run + L1) / 3, 0, (run + L1) / 3, 0.7, run / 3, 0.7); soilI.push(s0, s0 + 2, s0 + 1, s0, s0 + 3, s0 + 2); run += L1; }
+    const slats = canvasTex(256, 128, (q, w, h) => { q.fillStyle = '#8a5d38'; q.fillRect(0, 0, w, h); for (let y = 0; y < h; y += 16) { q.fillStyle = `rgba(${90 + rnd() * 50},${55 + rnd() * 30},${30 + rnd() * 15},.5)`; q.fillRect(0, y, w, 14); q.fillStyle = 'rgba(35,22,12,.85)'; q.fillRect(0, y + 14, w, 2); } });
+    slats.wrapS = slats.wrapT = THREE.RepeatWrapping; slats.repeat.set(0.5, 1.2);
+    const wg = new THREE.BufferGeometry(); wg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); wg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); wg.setIndex(idx); wg.computeVertexNormals();
+    const walls = new THREE.Mesh(wg, new THREE.MeshStandardMaterial({ map: slats, roughness: 0.8, side: THREE.DoubleSide })); walls.receiveShadow = true; g.add(walls);
+    const grass = new THREE.TextureLoader().load(ctx.asset('garden/grass.jpg')); grass.colorSpace = THREE.SRGBColorSpace; grass.wrapS = grass.wrapT = THREE.RepeatWrapping;
+    const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(soilP, 3)); sg.setAttribute('uv', new THREE.Float32BufferAttribute(soilUV, 2)); sg.setIndex(soilI); sg.computeVertexNormals();
+    const soil = new THREE.Mesh(sg, new THREE.MeshStandardMaterial({ map: grass, color: 0xb8c8a0, roughness: 1 })); soil.receiveShadow = true; g.add(soil);
+    const capM = new THREE.MeshStandardMaterial({ color: 0x6e4a2c, roughness: 0.6 });
+    const runs = []; { let cur = []; const start = edge.findIndex((p, i) => !inGarden(i));
+      for (let k = 1; k <= n; k++) { const i = (start + k) % n; if (inGarden(i)) cur.push(i); else if (cur.length) { runs.push(cur); cur = []; } } if (cur.length) runs.push(cur); }
+    for (const r of runs) for (const off of [P1, P2]) { const pts = r.map(i => { const [x, z] = at(i, off); return new THREE.Vector3(x, PH + 0.04, z); });
+      const cap = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), pts.length, 0.09, 4, false), capM); g.add(cap); }
+    // the second railing, on the deck side of the planter: posts, a top rail and a middle one
+    const RIN = 3.1;
+    for (const r of runs) { const pts = (y) => r.map(i => { const [x, z] = at(i, RIN); return new THREE.Vector3(x, y, z); });
+      for (const y of [1.05, 0.55]) g.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts(y)), r.length, y > 1 ? 0.05 : 0.035, 6, false), railM));
+      const postG = new THREE.CylinderGeometry(0.035, 0.035, 1.05, 6), posts = new THREE.InstancedMesh(postG, railM, Math.ceil(r.length / 7) + 1); let c = 0; const M = new THREE.Matrix4();
+      for (let k = 0; k < r.length; k += 7) { const [x, z] = at(r[k], RIN); M.makeTranslation(x, 0.525, z); posts.setMatrixAt(c++, M); } posts.count = c; g.add(posts); }
+    // and a middle rail on the ship's own railing, so both read as the same double rail
+    g.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(rp.map(p => new THREE.Vector3(p.x, 0.55, p.z)), true), 400, 0.035, 6, true), railM));
+    // the orange trees every 4.5 m, shrubs between; festoon lights on poles along the inner rail
+    const oranges = [], shrubs = [], poles = []; let acc = 0;
+    for (const r of runs) { acc = 0; for (let k = 1; k < r.length; k++) { const [x0, z0] = at(r[k - 1], 1.45), [x1, z1] = at(r[k], 1.45); acc += Math.hypot(x1 - x0, z1 - z0);
+        const step = Math.floor(acc / 2.25), prev = Math.floor((acc - Math.hypot(x1 - x0, z1 - z0)) / 2.25);
+        if (step !== prev) { if (step % 2 === 0) oranges.push({ p: [x1, PH - 0.1, z1], h: 3.6 + rnd() * 0.8, r: rnd() * TAU }); else shrubs.push({ p: [x1, PH - 0.1, z1], h: 1.1 + rnd() * 0.4, r: rnd() * TAU });
+          if (step % 4 === 1) { const [px, pz] = at(r[k], RIN + 0.15); poles.push([px, pz]); } } } }
+    plant(ctx, 'garden/tree-orange.glb', oranges); plant(ctx, 'garden/tree-shrub.glb', shrubs, { tint: 0xa8c090 });
+    const poleG = new THREE.CylinderGeometry(0.05, 0.06, 3.6, 8), poleM = new THREE.MeshStandardMaterial({ color: 0x2a2a2a, roughness: 0.5, metalness: 0.5 }), pI = new THREE.InstancedMesh(poleG, poleM, poles.length), M = new THREE.Matrix4();
+    poles.forEach(([x, z], i) => { M.makeTranslation(x, 1.8, z); pI.setMatrixAt(i, M); }); g.add(pI);
+    const bulbs = []; const wire = [];
+    for (let i = 0; i < poles.length - 1; i++) { const [ax, az] = poles[i], [bx, bz] = poles[i + 1], d = Math.hypot(bx - ax, bz - az); if (d > 14) continue;
+      for (let k = 0; k <= 8; k++) { const t = k / 8, sag = Math.sin(t * Math.PI) * 0.55; bulbs.push([ax + (bx - ax) * t, 3.55 - sag, az + (bz - az) * t]); } }
+    const bulbM = new THREE.MeshStandardMaterial({ color: 0xfff1d0, emissive: 0xffc77a, emissiveIntensity: 0, roughness: 0.3 }); bulbM.userData.night = 3.2; ctx.lamps.push(bulbM);
+    const bI = new THREE.InstancedMesh(new THREE.SphereGeometry(0.07, 8, 6), bulbM, bulbs.length); bulbs.forEach((p, i) => { M.makeTranslation(...p); bI.setMatrixAt(i, M); }); g.add(bI);
+    // round the pool: urns with clipped topiary at its corners and along the loungers
+    const urns = [[-9.5, -62.5], [9.5, -62.5], [-9.5, -37.5], [9.5, -37.5], [-14, -50], [14, -50], [-24, 30], [-12, 30], [12, 30], [24, 30]].map(([x, z]) => ({ p: [x, 0, z], h: 1.0, r: rnd() * TAU }));
+    plant(ctx, 'garden/urn.glb', urns).then(() => plant(ctx, 'garden/tree-cypress.glb', urns.map(u => ({ p: [u.p[0], 0.9, u.p[2]], h: 1.7, r: u.r }))));   // clipped cypress cones in the urns
+  }
   ctx.camShift = { hub: [30, 9, 38], phone: [22, 40, 28] };
 }
 
