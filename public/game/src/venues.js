@@ -164,8 +164,8 @@ function plant(ctx, file, list, opt = {}) {
 
 /* ---------------------------------------------------------------- the cruise ship */
 function ship(ctx) {
-  const g = ctx.group; ctx.sky(0x3f7fc8, 0xf2d7b0, 0xffc58a); ctx.light({ hemi: 1.1, hemiSky: 0xcfe2ff, hemiGround: 0x6a7f99, sun: 2.6, sunColor: 0xffe1b8, sunPos: [-40, 28, -30], fog: [0xd9cfc0, 300, 1750], exposure: 1.02 }); paintedSky(ctx);
-  const W = 72, L = 150, deckY = 0; ctx.far = 2600;   // the sea runs out to the horizon
+  const g = ctx.group; ctx.sky(0x3f7fc8, 0xf2d7b0, 0xffc58a); ctx.light({ hemi: 1.1, hemiSky: 0xcfe2ff, hemiGround: 0x6a7f99, sun: 2.6, sunColor: 0xffe1b8, sunPos: [-40, 28, -30], fog: [0xd9cfc0, 900, 8000], exposure: 1.02 }); paintedSky(ctx);
+  const W = 72, L = 150, deckY = 0; ctx.far = 11000;   // the sea runs out to the horizon, and the harbour round it
   // teak deck
   ctx.ground(0xb78a5c, canvasTex(512, 512, (q, w, h) => { q.fillStyle = '#b5885a'; q.fillRect(0, 0, w, h);
     for (let y = 0; y < h; y += 16) { q.fillStyle = `rgba(${120 + rnd() * 40},${80 + rnd() * 30},${45 + rnd() * 20},.35)`; q.fillRect(0, y, w, 14); q.fillStyle = 'rgba(40,28,18,.8)'; q.fillRect(0, y + 14, w, 2); }
@@ -277,16 +277,85 @@ function ship(ctx) {
     for (const dz of [-3.4, 3.4]) { const d = new THREE.Mesh(new THREE.BoxGeometry(0.4, 3.2, 0.4), davM); d.position.set(sx * (W / 2 * 0.99 + 0.5), -15, z + dz); g.add(d); } }
   const pool = new THREE.Mesh(new THREE.BoxGeometry(14, 0.3, 22), new THREE.MeshStandardMaterial({ color: 0x3fb7d8, roughness: 0.1, metalness: 0.2 })); pool.position.set(0, 0.16, -50); g.add(pool);
   const poolRim = new THREE.Mesh(new THREE.BoxGeometry(15.4, 0.28, 23.4), white); poolRim.position.set(0, 0.12, -50); g.add(poolRim);
-  const lounge = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 }), towel = new THREE.MeshStandardMaterial({ color: 0x2e7fb8 });
-  for (const sx of [-1, 1]) for (let i = 0; i < 6; i++) { const l = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.35, 2), lounge); l.position.set(sx * 10.5, 0.2, -60 + i * 4); g.add(l);
-    const t = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.05, 1.4), towel); t.position.set(sx * 10.5, 0.4, -60 + i * 4); g.add(t); }
+  /* the pool deck: teak sun loungers with white cushions and rolled navy towels, a parasol between each pair, and a
+     water slide that spirals down from a tower off the pool's forward end and splashes in */
+  { const teakL = new THREE.MeshStandardMaterial({ color: 0x8a5a33, roughness: 0.5 }), cushL = new THREE.MeshStandardMaterial({ color: 0xf8f6f0, roughness: 0.9 }), towelL = new THREE.MeshStandardMaterial({ color: 0x24406e, roughness: 0.9 });
+    const lounger = mergeGeometries([new THREE.BoxGeometry(0.72, 0.08, 1.35).translate(0, 0.32, 0.25), new THREE.BoxGeometry(0.72, 0.08, 0.75).rotateX(-0.75).translate(0, 0.55, -0.62),
+      ...[[-0.3, 0.8], [0.3, 0.8], [-0.3, -0.35], [0.3, -0.35]].map(([x, z]) => new THREE.BoxGeometry(0.06, 0.3, 0.06).translate(x, 0.15, z))]);
+    const cushion = mergeGeometries([new THREE.BoxGeometry(0.66, 0.08, 1.3).translate(0, 0.4, 0.25), new THREE.BoxGeometry(0.66, 0.08, 0.72).rotateX(-0.75).translate(0, 0.62, -0.56)]);
+    const towelG = new THREE.CylinderGeometry(0.09, 0.09, 0.6, 10).rotateZ(Math.PI / 2).translate(0, 0.52, 0.85);
+    const spots = []; for (const sx of [-1, 1]) for (let i = 0; i < 6; i++) spots.push([sx * 10.8, -60 + i * 4]);
+    for (const [geo, mat] of [[lounger, teakL], [cushion, cushL], [towelG, towelL]]) { const im = new THREE.InstancedMesh(geo, mat, spots.length), M = new THREE.Matrix4();
+      spots.forEach(([x, z], i) => { M.makeRotationY(x > 0 ? Math.PI / 2 : -Math.PI / 2).setPosition(x, 0, z); im.setMatrixAt(i, M); }); im.castShadow = true; g.add(im); }
+    // parasols between the pairs
+    const canopy = new THREE.ConeGeometry(1.5, 0.55, 8, 1, true), pole = new THREE.CylinderGeometry(0.035, 0.035, 2.5, 8);
+    const canM = new THREE.MeshStandardMaterial({ color: 0xf6f3ea, roughness: 0.9, side: THREE.DoubleSide }), poleM = new THREE.MeshStandardMaterial({ color: 0xd8d4cc, roughness: 0.4, metalness: 0.5 });
+    const ps = []; for (const sx of [-1, 1]) for (let i = 0; i < 3; i++) ps.push([sx * 12.3, -58 + i * 8]);
+    for (const [geo, mat, y] of [[canopy, canM, 2.55], [pole, poleM, 1.25]]) { const im = new THREE.InstancedMesh(geo, mat, ps.length), M = new THREE.Matrix4(); ps.forEach(([x, z], i) => { M.makeTranslation(x, y, z); im.setMatrixAt(i, M); }); im.castShadow = true; g.add(im); }
+    const fringe = new THREE.InstancedMesh(new THREE.CylinderGeometry(1.5, 1.5, 0.12, 8, 1, true), new THREE.MeshStandardMaterial({ color: 0x24406e, side: THREE.DoubleSide }), ps.length);
+    { const M = new THREE.Matrix4(); ps.forEach(([x, z], i) => { M.makeTranslation(x, 2.22, z); fringe.setMatrixAt(i, M); }); g.add(fringe); }
+    // the water slide: a tower of white steel with a stair, and a blue tube spiralling down into the pool's forward end
+    const tx = -13, tz = -70, TH = 9.5, steelS = new THREE.MeshStandardMaterial({ color: 0xf2f2ef, roughness: 0.4, metalness: 0.4 });
+    const tower = mergeGeometries([...[[-1.3, -1.3], [1.3, -1.3], [-1.3, 1.3], [1.3, 1.3]].map(([x, z]) => new THREE.BoxGeometry(0.2, TH + 1.1, 0.2).translate(x, (TH + 1.1) / 2, z)),
+      new THREE.BoxGeometry(3, 0.2, 3).translate(0, TH, 0), ...[0, 1, 2, 3].map(k => new THREE.BoxGeometry(3, 0.08, 0.08).translate(0, TH + 1.05, (k < 2 ? -1 : 1) * 1.45).rotateY(k % 2 ? Math.PI / 2 : 0)),
+      ...Array.from({ length: 24 }, (_, k) => new THREE.BoxGeometry(1.0, 0.08, 0.35).translate(2.0, 0.2 + k * (TH / 24), -1.35 + (k / 24) * 2.7))]);
+    const tw = new THREE.Mesh(tower, steelS); tw.position.set(tx, 0, tz); tw.castShadow = true; g.add(tw);
+    const path = []; for (let i = 0; i <= 60; i++) { const t = i / 60, a = t * Math.PI * 3.2, r = 4.2 * (1 - t * 0.35);
+      path.push(new THREE.Vector3(tx + 1.5 + Math.cos(a) * r * (1 - t) + t * (0 - tx - 1.5), TH - 0.2 - t * (TH - 0.9), tz + Math.sin(a) * r * (1 - t) + t * (-59.5 - tz))); }
+    const slide = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(path), 240, 0.62, 16, false), new THREE.MeshStandardMaterial({ color: 0x2f8fd8, roughness: 0.2, metalness: 0.1, transparent: true, opacity: 0.88, side: THREE.DoubleSide }));
+    slide.castShadow = true; g.add(slide);
+    const legs = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.08, 0.08, 1, 6), steelS, 12), M = new THREE.Matrix4();
+    for (let k = 0; k < 12; k++) { const p = path[4 + k * 4]; M.makeScale(1, p.y, 1).setPosition(p.x, p.y / 2, p.z); legs.setMatrixAt(k, M); } g.add(legs); }
   // the open sea
-  const sea = new THREE.Mesh(new THREE.CircleGeometry(1800, 96), new THREE.ShaderMaterial({ fog: true,
+  const sea = new THREE.Mesh(new THREE.CircleGeometry(10000, 96), new THREE.ShaderMaterial({ fog: true,
     uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { t: { value: 0 }, deep: { value: new THREE.Color(0x1b4f7a) }, shallow: { value: new THREE.Color(0x3d86b0) }, sun: { value: new THREE.Color(0xffe3b5) } }]),
     vertexShader: '#include <fog_pars_vertex>\nvarying vec3 wp; void main(){ vec4 w = modelMatrix*vec4(position,1.); wp = w.xyz; vec4 mvPosition = viewMatrix*w; gl_Position = projectionMatrix*mvPosition; \n#include <fog_vertex>\n}',
     fragmentShader: '#include <fog_pars_fragment>\nuniform float t; uniform vec3 deep; uniform vec3 shallow; uniform vec3 sun; varying vec3 wp; void main(){ float w = sin(wp.x*.08+t*.9)*.5+sin(wp.z*.11-t*1.3)*.5+sin((wp.x+wp.z)*.23+t*1.7)*.25; vec3 c = mix(deep, shallow, .5+.25*w); float d = length(wp.xz); float glint = pow(max(0.,w),6.)*smoothstep(200.,40.,abs(wp.x+wp.z*0.6+d*0.2-60.))*0.0; gl_FragColor = vec4(c + sun*glint,1.); \n#include <fog_fragment>\n}' }));
   sea.rotation.x = -Math.PI / 2; sea.position.y = SEA; g.add(sea);
   ctx.onUpdate((dt, t) => { sea.material.uniforms.t.value = t; });
+  /* ---- New York Harbor (1 Jan 2027, Ian chose it as the coast to sail past). The ship lies in the Upper Bay between
+     Liberty and Governors Island, bow to the north: Lower Manhattan's towers ahead, the Statue of Liberty off the port
+     quarter, Brooklyn to starboard. The ground is the aerial picture with its water cut away (tools/bakeharbor.py), the
+     buildings are NYC's 3-D Building Model, the statue stands on its real pedestal. */
+  { const HY = SEA + 1.4, L2 = new THREE.TextureLoader(), hg = new THREE.Group(); hg.rotation.y = 0.54; g.add(hg);   // turned so the bow heads NNE, at Lower Manhattan
+    const gt = L2.load(ctx.asset('harbor/harbor-ground.jpg')); gt.colorSpace = THREE.SRGBColorSpace; gt.anisotropy = 8; const at = L2.load(ctx.asset('harbor/harbor-land.png'));
+    const gm = new THREE.MeshLambertMaterial({ map: gt, alphaMap: at, alphaTest: 0.5 }); ctx.dayTint.push([gm, 0xffffff, 0x20263a]);
+    const land = new THREE.Mesh(new THREE.PlaneGeometry(12000, 12000), gm); land.rotation.x = -Math.PI / 2; land.position.y = HY; land.receiveShadow = false; hg.add(land);
+    fetch(ctx.asset('harbor/harbor.bin')).then(r => r.arrayBuffer()).then(buf => { if (!g.parent) return;
+      const dv = new DataView(buf), n = dv.getInt32(0, true); let o = 4; const S = CITY_SKINS.map(() => ({ pos: [], nrm: [], uv: [], idx: [] })), RF = { pos: [], idx: [] };
+      for (let i = 0; i < n; i++) { const sk = dv.getUint8(o), k = dv.getUint8(o + 1), h = dv.getUint16(o + 2, true) / 10, lift = dv.getInt16(o + 4, true) / 10; o += 6;
+        const xs = [], zs = []; for (let j = 0; j < k; j++) { xs.push(dv.getInt16(o, true) / 5); zs.push(-dv.getInt16(o + 2, true) / 5); o += 4; }
+        const top = HY + h, bot = HY + lift - 0.5, [tw, th] = CITY_TILES[sk], B = S[sk]; let run = 0;
+        for (let j = 0; j < k; j++) { const j2 = (j + 1) % k, L1 = Math.hypot(xs[j2] - xs[j], zs[j2] - zs[j]); if (L1 < 0.05) continue; const nx = -(zs[j2] - zs[j]) / L1, nz = (xs[j2] - xs[j]) / L1, v0 = B.pos.length / 3;
+          B.pos.push(xs[j], bot, zs[j], xs[j2], bot, zs[j2], xs[j2], top, zs[j2], xs[j], top, zs[j]); for (let q = 0; q < 4; q++) B.nrm.push(nx, 0, nz);
+          const vb = (bot - HY) / th, vt = (top - HY) / th; B.uv.push(run / tw, vb, (run + L1) / tw, vb, (run + L1) / tw, vt, run / tw, vt); B.idx.push(v0, v0 + 1, v0 + 2, v0, v0 + 2, v0 + 3); run += L1; }
+        const tri = THREE.ShapeUtils.triangulateShape(xs.map((x, j) => new THREE.Vector2(x, zs[j])), []), v0 = RF.pos.length / 3; for (let j = 0; j < k; j++) RF.pos.push(xs[j], top, zs[j]); for (const t of tri) RF.idx.push(v0 + t[0], v0 + t[2], v0 + t[1]); }
+      const TL = new THREE.TextureLoader();
+      CITY_SKINS.forEach((name, i) => { const B = S[i]; if (!B.idx.length) return; const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(B.pos, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(B.nrm, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(B.uv, 2)); geo.setIndex(B.idx);
+        const map = TL.load(ctx.asset('city/fac/' + name + '.webp')); map.colorSpace = THREE.SRGBColorSpace; map.wrapS = map.wrapT = THREE.RepeatWrapping; map.anisotropy = 8; const win = TL.load(ctx.asset('city/fac/' + name + '-win.webp')); win.wrapS = win.wrapT = THREE.RepeatWrapping;
+        const m = new THREE.MeshLambertMaterial({ map, emissive: 0xffd9a0, emissiveMap: win, emissiveIntensity: 0 }); m.userData.night = 0.5; ctx.lamps.push(m); const mesh = new THREE.Mesh(geo, m); mesh.frustumCulled = false; hg.add(mesh); });
+      const rg = new THREE.BufferGeometry(); rg.setAttribute('position', new THREE.Float32BufferAttribute(RF.pos, 3)); rg.setIndex(RF.idx); rg.computeVertexNormals(); const roofM = new THREE.MeshLambertMaterial({ color: 0x74777c }); ctx.dayTint.push([roofM, 0x7c8086, 0x1a1d26]); const roofs = new THREE.Mesh(rg, roofM); roofs.frustumCulled = false; hg.add(roofs);
+      console.log('[hoop dreams] the harbour: ' + n + ' buildings'); }).catch(e => console.log('[hoop dreams] no harbour: ' + e.message));
+    // the Statue of Liberty on her pedestal (the model gives the pedestal and the star fort, 43 m): the robed figure,
+    // the raised torch in her right hand, the tablet in her left, the crown; in weathered copper
+    const cu = new THREE.MeshStandardMaterial({ color: 0x78a892, roughness: 0.7, metalness: 0.2 }), px = -1213, pz = 199, py = HY + 47;
+    // Fort Wood's eleven-pointed star, and the granite pedestal on it
+    const granite = new THREE.MeshStandardMaterial({ color: 0xbdb4a4, roughness: 0.85 }), star = new THREE.Shape();
+    for (let k = 0; k < 22; k++) { const a = k / 22 * TAU, r = k % 2 ? 34 : 52; (k ? star.lineTo : star.moveTo).call(star, Math.cos(a) * r, Math.sin(a) * r); }
+    const fort = new THREE.Mesh(new THREE.ExtrudeGeometry(star, { depth: 8, bevelEnabled: false }).rotateX(Math.PI / 2).translate(0, 8, 0), granite); fort.position.set(px, HY, pz); hg.add(fort);
+    const ped = new THREE.Mesh(new THREE.CylinderGeometry(14.5, 20, 39, 4, 1), granite); ped.rotation.y = Math.PI / 4; ped.position.set(px, HY + 8 + 19.5, pz); hg.add(ped);
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(15.5, 15.5, 2, 4, 1), granite); cap.rotation.y = Math.PI / 4; cap.position.set(px, HY + 46.5, pz); hg.add(cap);
+    const lib = new THREE.Group(); lib.position.set(px, py, pz); lib.rotation.y = Math.PI * 0.8; hg.add(lib);   // she faces the Narrows, south-east
+    const robe = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 6.0, 30, 14), cu); robe.position.y = 15; lib.add(robe);
+    const chest = new THREE.Mesh(new THREE.CylinderGeometry(3.6, 3.2, 6, 14), cu); chest.position.y = 33; lib.add(chest);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(2.6, 14, 10), cu); head.position.y = 38.5; lib.add(head);
+    for (let k = 0; k < 7; k++) { const a = -1.2 + k * 0.4, ray = new THREE.Mesh(new THREE.ConeGeometry(0.35, 3.4, 5), cu); ray.position.set(Math.sin(a) * 2.6, 40.4, Math.cos(a) * 2.6); ray.rotation.set(Math.cos(a) * 0.9, 0, -Math.sin(a) * 0.9); lib.add(ray); }
+    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.2, 13, 8), cu); arm.position.set(3.4, 41, 0); arm.rotation.z = -0.12; lib.add(arm);
+    const torch = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 0.6, 2.4, 10), cu); torch.position.set(4.2, 48, 0); lib.add(torch);
+    const flameM = new THREE.MeshStandardMaterial({ color: 0xffd27a, emissive: 0xffb040, emissiveIntensity: 0.6, metalness: 0.8, roughness: 0.2 }); flameM.userData.night = 3; ctx.lamps.push(flameM);
+    const flame = new THREE.Mesh(new THREE.ConeGeometry(1.0, 2.6, 10), flameM); flame.position.set(4.2, 50.4, 0); lib.add(flame);
+    const tablet = new THREE.Mesh(new THREE.BoxGeometry(1.2, 7, 4.5), cu); tablet.position.set(-3.6, 28, 1.2); tablet.rotation.z = 0.2; lib.add(tablet);
+  }
   /* ---- the bow wave and the wake: foam drawn on the sea, a white bone in the ship's teeth and a long spreading V of
      churned water astern, moving with the ship's way */
   { const foam = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, fog: true, uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { t: { value: 0 } }]),
