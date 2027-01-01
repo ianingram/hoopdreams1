@@ -41,8 +41,31 @@ function benchParts(a0, a1) {
   return out;
 }
 
+/* a thick arc piece: r0..r1 across, y0..y1 up, between angles lo..hi */
+function arcBox(r0, r1, y0, y1, lo, hi, N = 24) {
+  const sh = new THREE.Shape();
+  for (let i = 0; i <= N; i++) { const a = lo + (hi - lo) * i / N; (i ? sh.lineTo : sh.moveTo).call(sh, Math.cos(a) * r1, Math.sin(a) * r1); }
+  for (let i = N; i >= 0; i--) { const a = lo + (hi - lo) * i / N; sh.lineTo(Math.cos(a) * r0, Math.sin(a) * r0); }
+  const g = new THREE.ExtrudeGeometry(sh, { depth: y1 - y0, bevelEnabled: true, bevelThickness: Math.min(0.03, (y1 - y0) / 3), bevelSize: 0.025, bevelSegments: 2, curveSegments: 1 });
+  g.rotateX(Math.PI / 2); g.translate(0, y1, 0); return g;
+}
+
 export function makeRingside(scene, urnReady) {
   const group = new THREE.Group(); group.name = 'ringside'; scene.add(group);
+  const park = new THREE.Group(), lux = new THREE.Group(); group.add(park, lux);
+  /* the luxury seat (the ship, the city, the mall): a curved banquette on a teak plinth, deep white cushions, a back
+     cushion against a low teak back, and cushions in navy and coral thrown along it */
+  const fabric = new THREE.MeshStandardMaterial({ color: 0xf3efe6, roughness: 0.95 }), plinth = new THREE.MeshStandardMaterial({ color: 0x7a4f2c, roughness: 0.5 });
+  const pillowM = [new THREE.MeshStandardMaterial({ color: 0x1f3557, roughness: 0.9 }), new THREE.MeshStandardMaterial({ color: 0xe0775a, roughness: 0.9 }), new THREE.MeshStandardMaterial({ color: 0xd8c9a8, roughness: 0.9 })];
+  const luxSeat = (lo, hi) => { const R = SEAT_R;
+    lux.add(new THREE.Mesh(arcBox(R - 0.45, R + 0.45, 0.04, 0.3, lo, hi), plinth));
+    const seat = new THREE.Mesh(arcBox(R - 0.42, R + 0.3, 0.3, 0.46, lo + 0.002, hi - 0.002), fabric); seat.castShadow = true; lux.add(seat);
+    lux.add(new THREE.Mesh(arcBox(R + 0.32, R + 0.45, 0.3, 0.88, lo, hi), plinth));
+    const back = new THREE.Mesh(arcBox(R + 0.14, R + 0.32, 0.46, 0.82, lo + 0.002, hi - 0.002), fabric); back.castShadow = true; lux.add(back);
+    const n = 4; for (let i = 0; i < n; i++) { const a = lo + (hi - lo) * (i + 0.5) / n, c = Math.cos(a), s = Math.sin(a);
+      const p = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.42, 0.13, 3, 3, 1), pillowM[(i + Math.round(lo * 10)) % 3]);
+      const pg = p.geometry, pp = pg.attributes.position; for (let k = 0; k < pp.count; k++) { const x = pp.getX(k), y = pp.getY(k); pp.setZ(k, pp.getZ(k) * (1 - Math.pow(Math.max(Math.abs(x) / 0.23, Math.abs(y) / 0.21), 4) * 0.7)); } pg.computeVertexNormals();
+      p.position.set(c * (SEAT_R + 0.08), 0.66, s * (SEAT_R + 0.08)); p.lookAt(0, 0.9, 0); p.rotateX(-0.25); p.rotateZ((i % 2 ? 1 : -1) * 0.12); lux.add(p); } };
   const teak = new THREE.MeshStandardMaterial({ color: 0x9a6a3c, roughness: 0.55 }), steel = new THREE.MeshStandardMaterial({ color: 0x2b2e33, roughness: 0.45, metalness: 0.6 });
   const spots = [], urns = [], M = new THREE.Matrix4();
   // each gap: a bench either side of its middle (clear of the mast where one stands)
@@ -56,10 +79,11 @@ export function makeRingside(scene, urnReady) {
         for (let i = 0; i <= N; i++) { const a = lo + (hi - lo) * i / N; (i ? sh.lineTo : sh.moveTo).call(sh, Math.cos(a) * r1, Math.sin(a) * r1); }
         for (let i = N; i >= 0; i--) { const a = lo + (hi - lo) * i / N; sh.lineTo(Math.cos(a) * r0, Math.sin(a) * r0); }
         const eg = new THREE.ExtrudeGeometry(sh, { depth: s.h, bevelEnabled: false, curveSegments: 1 }); eg.rotateX(Math.PI / 2); eg.translate(0, s.y + s.h, 0);
-        const m = new THREE.Mesh(eg, teak); m.castShadow = true; m.receiveShadow = true; group.add(m); }
+        const m = new THREE.Mesh(eg, teak); m.castShadow = true; m.receiveShadow = true; park.add(m); }
       for (const f of P.steel) { const c = Math.cos(f.a), sn = Math.sin(f.a);
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.45, 0.5), steel); leg.position.set(c * SEAT_R, 0.225, sn * SEAT_R); leg.rotation.y = -f.a + Math.PI / 2; group.add(leg);
-        const back = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.5, 0.05), steel); back.position.set(c * (SEAT_R + 0.28), 0.68, sn * (SEAT_R + 0.28)); group.add(back); }
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.45, 0.5), steel); leg.position.set(c * SEAT_R, 0.225, sn * SEAT_R); leg.rotation.y = -f.a + Math.PI / 2; park.add(leg);
+        const back = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.5, 0.05), steel); back.position.set(c * (SEAT_R + 0.28), 0.68, sn * (SEAT_R + 0.28)); park.add(back); }
+      luxSeat(lo, hi);
       // a person is kept off the bench: points along it for the walker to step round
       for (let t = 0; t <= 1.001; t += 0.12) { const a = lo + (hi - lo) * t; spots.push(new THREE.Vector3(Math.cos(a) * SEAT_R, 0, Math.sin(a) * SEAT_R)); }
       // an urn at the bench's outer end, and at its inner end where there is no mast
@@ -72,5 +96,6 @@ export function makeRingside(scene, urnReady) {
   setGrass(0.55);
   if (urnReady) urnReady(urnPos, setGrass);
   console.log('[hoop dreams] ringside: ' + (GAPS.length * 2) + ' benches, ' + urnPos.length + ' urns of fountain grass');
-  return { group, spots };
+  lux.visible = false;
+  return { group, spots, setStyle(s) { park.visible = s === 'park'; lux.visible = s !== 'park'; } };
 }

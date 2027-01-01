@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 const TAU = Math.PI * 2;
 function canvasTex(w, h, draw, repeat) { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
@@ -45,7 +46,7 @@ function skyPaint(sky, url, o) { new THREE.TextureLoader().load(url, t => { t.co
 
 /* ---------------------------------------------------------------- the city park */
 function park(ctx) {
-  const g = ctx.group; ctx.sky(0x7fb2e0, 0xdbe9f3); ctx.light({ hemi: 1.35, sun: 2.4, sunPos: [-22, 40, 26], fog: [0xdbe9f3, 70, 320], exposure: 1 }); paintedSky(ctx);
+  const g = ctx.group; ctx.sky(0x7fb2e0, 0xdbe9f3); ctx.light({ hemi: 1.35, sun: 2.4, sunPos: [-22, 40, 26], fog: [0xdbe9f3, 70, 320], exposure: 1 }); paintedSky(ctx); ctx.ringside = 'park';   // the park keeps park benches
   ctx.ground(0x6f9a55, canvasTex(512, 512, (q, w, h) => { q.fillStyle = '#6f9a55'; q.fillRect(0, 0, w, h); for (let i = 0; i < 9000; i++) { q.fillStyle = `rgba(${40 + rnd() * 60},${90 + rnd() * 60},${30 + rnd() * 40},.5)`; q.fillRect(rnd() * w, rnd() * h, 2, 3); } }, [120, 120]));
   // paths: a ring walk round the slab and two paths off it
   const path = new THREE.MeshStandardMaterial({ color: 0xcdbf9f, roughness: 1 });
@@ -261,6 +262,44 @@ function ship(ctx) {
     // round the pool: urns with clipped topiary at its corners and along the loungers
     const urns = [[-9.5, -62.5], [9.5, -62.5], [-9.5, -37.5], [9.5, -37.5], [-14, -50], [14, -50], [-24, 30], [-12, 30], [12, 30], [24, 30]].map(([x, z]) => ({ p: [x, 0, z], h: 1.0, r: rnd() * TAU }));
     plant(ctx, 'garden/urn.glb', urns).then(() => plant(ctx, 'garden/tree-cypress.glb', urns.map(u => ({ p: [u.p[0], 0.9, u.p[2]], h: 1.7, r: u.r }))));   // clipped cypress cones in the urns
+  }
+  /* ---- cabanas round the ring (31 Dec 2026, Ian: "this is a luxury ship ... there should be cabanas on the deck
+     surrounding the circular platform behind the benches, about 10 feet"). A ring of them 3 m behind the seats, each
+     open toward the ring: four teak posts, a white canvas canopy with a valance, curtains drawn along the back and half the
+     sides and gathered at the front posts, a teak daybed with a white mattress and cushions, a side table with a lantern
+     that is lit at night. They leave the pitching lane clear. */
+  {
+    const CR = 25.2, CW = 3.3, CD = 3.0, CH = 2.6, STEP = 11.2;
+    const teakM = new THREE.MeshStandardMaterial({ color: 0x80532e, roughness: 0.5 }), canvasM = new THREE.MeshStandardMaterial({ color: 0xf6f2ea, roughness: 0.9, side: THREE.DoubleSide });
+    const drapeM = new THREE.MeshStandardMaterial({ color: 0xf1ece2, roughness: 0.95, side: THREE.DoubleSide }), matM = new THREE.MeshStandardMaterial({ color: 0xfbf8f2, roughness: 0.95 });
+    const cushM = [new THREE.MeshStandardMaterial({ color: 0x1f3557, roughness: 0.9 }), new THREE.MeshStandardMaterial({ color: 0xe0775a, roughness: 0.9 })];
+    const lampM = new THREE.MeshStandardMaterial({ color: 0xfff1d8, emissive: 0xffc27a, emissiveIntensity: 0, roughness: 0.4 }); lampM.userData.night = 2.6; ctx.lamps.push(lampM);
+    const box = (w, h, d, x, y, z) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
+    // folds: a curtain is a plane rippled along its width
+    const drape = (w, h, folds, x, z, ry) => { const g = new THREE.PlaneGeometry(w, h, Math.max(8, folds * 6), 1); const p = g.attributes.position;
+      for (let i = 0; i < p.count; i++) p.setZ(i, Math.sin(p.getX(i) / w * folds * Math.PI * 2) * 0.06); g.computeVertexNormals(); g.rotateY(ry); g.translate(x, 0.08 + h / 2, z); return g; };
+    const posts = mergeGeometries([[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([sx, sz]) => box(0.12, CH, 0.12, sx * (CW / 2 - 0.06), CH / 2, sz * (CD / 2 - 0.06))));
+    const frame = mergeGeometries([box(CW, 0.1, 0.1, 0, CH, -CD / 2 + 0.05), box(CW, 0.1, 0.1, 0, CH, CD / 2 - 0.05), box(0.1, 0.1, CD, -CW / 2 + 0.05, CH, 0), box(0.1, 0.1, CD, CW / 2 - 0.05, CH, 0),
+      box(CW + 0.1, 0.1, CD + 0.1, 0, 0.05, 0), box(2.3, 0.32, 1.9, 0, 0.26, -0.35), box(0.45, 0.5, 0.45, CW / 2 - 0.45, 0.35, CD / 2 - 0.55)]);
+    const roof = new THREE.ConeGeometry(Math.SQRT1_2, 0.75, 4, 1); roof.rotateY(Math.PI / 4); roof.scale(CW + 0.3, 1, CD + 0.3); roof.translate(0, CH + 0.42, 0);
+    const valance = mergeGeometries([box(CW + 0.3, 0.3, 0.02, 0, CH - 0.05, CD / 2 + 0.15), box(CW + 0.3, 0.3, 0.02, 0, CH - 0.05, -CD / 2 - 0.15), box(0.02, 0.3, CD + 0.3, CW / 2 + 0.15, CH - 0.05, 0), box(0.02, 0.3, CD + 0.3, -CW / 2 - 0.15, CH - 0.05, 0)]);
+    const curtains = mergeGeometries([drape(CW - 0.1, CH - 0.2, 6, 0, -CD / 2 + 0.04, 0),
+      drape(CD * 0.55, CH - 0.2, 3, -CW / 2 + 0.04, -CD * 0.2, Math.PI / 2), drape(CD * 0.55, CH - 0.2, 3, CW / 2 - 0.04, -CD * 0.2, Math.PI / 2),
+      drape(0.34, CH - 0.2, 2, -CW / 2 + 0.12, CD / 2 - 0.12, Math.PI / 4), drape(0.34, CH - 0.2, 2, CW / 2 - 0.12, CD / 2 - 0.12, -Math.PI / 4)]);
+    const mattress = new THREE.BoxGeometry(2.2, 0.2, 1.8, 4, 1, 4); { const p = mattress.attributes.position; for (let i = 0; i < p.count; i++) if (p.getY(i) > 0) { p.setY(i, p.getY(i) + 0.02 * Math.cos(p.getX(i) * 1.4) * Math.cos(p.getZ(i) * 1.7)); } mattress.computeVertexNormals(); }
+    mattress.translate(0, 0.52, -0.35);
+    const pillow = (w, h, x, y, z, rx, ry) => { const g = new THREE.BoxGeometry(w, h, 0.15, 3, 3, 1), p = g.attributes.position;
+      for (let i = 0; i < p.count; i++) p.setZ(i, p.getZ(i) * (1 - Math.pow(Math.max(Math.abs(p.getX(i)) / (w / 2), Math.abs(p.getY(i)) / (h / 2)), 4) * 0.7)); g.computeVertexNormals(); g.rotateX(rx); g.rotateY(ry); g.translate(x, y, z); return g; };
+    const backPillows = mergeGeometries([-0.7, 0, 0.7].map(x => pillow(0.62, 0.48, x, 0.86, -1.1, -0.35, 0)));
+    const accent = [mergeGeometries([pillow(0.42, 0.4, -0.45, 0.8, -0.9, -0.5, 0.25)]), mergeGeometries([pillow(0.42, 0.4, 0.45, 0.8, -0.9, -0.5, -0.25)])];
+    const lantern = new THREE.CylinderGeometry(0.1, 0.12, 0.3, 10).translate(CW / 2 - 0.45, 0.75, CD / 2 - 0.55);
+    const spots = []; for (let a = -180; a < 180; a += STEP) { const d = ((a - 162 + 540) % 360) - 180; if (Math.abs(d) < 24) continue; spots.push(a * Math.PI / 180); }
+    const parts = [[posts, teakM], [frame, teakM], [roof, canvasM], [valance, canvasM], [curtains, drapeM], [mattress, matM], [backPillows, matM], [accent[0], cushM[0]], [accent[1], cushM[1]], [lantern, lampM]];
+    const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S1 = new THREE.Vector3(1, 1, 1);
+    for (const [geo, mat] of parts) { const im = new THREE.InstancedMesh(geo, mat, spots.length); im.castShadow = mat !== lampM; im.receiveShadow = true;
+      spots.forEach((a, i) => { const x = Math.cos(a) * CR, z = Math.sin(a) * CR; Q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(-x, -z)); M.compose(new THREE.Vector3(x, 0, z), Q, S1); im.setMatrixAt(i, M); });
+      g.add(im); }
+    console.log('[hoop dreams] the ship: ' + spots.length + ' cabanas round the ring');
   }
   ctx.camShift = { hub: [30, 9, 38], phone: [22, 40, 28] };
 }

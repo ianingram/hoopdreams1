@@ -132,7 +132,7 @@ export async function start(host, ui) {
       asset(name) { return name; },
       set camShift(v) { venueCam = v; },
     };
-    VENUES[k].build(ctx); game.camFar = ctx.far || 900; if (camRef) { camRef.far = game.camFar; camRef.updateProjectionMatrix(); } game.venue = k; game.profile.venue = k; saveProfile(); game.indoor = ctx.indoor;
+    VENUES[k].build(ctx); ringside.setStyle(ctx.ringside || 'lux'); game.camFar = ctx.far || 900; if (camRef) { camRef.far = game.camFar; camRef.updateProjectionMatrix(); } game.venue = k; game.profile.venue = k; saveProfile(); game.indoor = ctx.indoor;
     daylight.venue({ base: look, sky, outdoor: !ctx.indoor, night: ctx.night, lamps: ctx.lamps, group: venueGroup, indoorGlow: ctx.glow, dayFade: ctx.dayFade, dayTint: ctx.dayTint, floodScale: ctx.floodScale, masts: ctx.masts }); SND.setVenue(k);
     fx.venue(ctx.indoor); game.glowMats = ctx.glow.map(m => m.material);
     if (avatar) avatar.setBounds({ park: { r: 33 }, mall: { r: 34 }, ship: { x: 30, z: 66 }, city: { r: 29.5 } }[k] || { r: 30 });

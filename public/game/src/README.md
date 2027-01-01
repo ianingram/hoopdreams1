@@ -52,3 +52,7 @@ Ian: "build out the deck a little more, in a rooftop garden style ... orange tre
 ## Ringside seating (31 Dec 2026)
 
 Ian: "around the ring itself we need seating and some small urns with fountain grass." Ten curved teak benches on steel frames (ringside.js) stand 2 m off the slab's edge, two to each gap between the cages. They flank the floodlight masts and face the ring, with their backs to the deck. Small stone urns (the garden's urn, its flowers left out) stand at the bench ends, holding fountain grass drawn in code: arching blades, dark green paling to straw, with soft pinkish plumes. It goes with the ring into every venue. The walker steps round the benches and urns.
+
+## Luxury seating and cabanas (31 Dec 2026)
+
+Ian: "these are park benches, this is a luxury ship, we can do better ... cabanas on the deck surrounding the circular platform behind the benches, about 10 feet." The ringside seats now come in two styles, and the venue picks one (ctx.ringside): the park keeps its teak park benches, while the ship, the city and the mall get curved banquettes. Each banquette has a teak plinth, deep white seat and back cushions, and navy, coral and sand throw cushions. On the ship, a ring of 27 cabanas stands 3 m behind the seats, open toward the ring. Each has four teak posts, a white canvas canopy with a valance, curtains along the back and half the sides gathered at the front posts, and a teak daybed with a white mattress and cushions. A side table with a lantern lights at dusk. The pitching lane is left clear.
