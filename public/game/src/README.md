@@ -48,3 +48,7 @@ Ian: "we have the active sky where the sun goes down and the sky changes colors,
 ## The ship's rooftop garden (31 Dec 2026)
 
 Ian: "build out the deck a little more, in a rooftop garden style ... orange trees, planters, double railings, on the edge of the ship." A timber planter with a lawn top now runs along the ship's edge, from the stern deckhouse round the bow. It holds orange trees every 4.5 m with shrubs between them. A second railing (top and middle rail) runs on its deck side, and the ship's own railing got a middle rail too, so the trees stand between two double rails. Festoon lights hang on poles along the inner rail and come on at dusk. Urns with clipped cypress stand round the pool and along the aft terrace. Models are planted as instanced meshes (plant() in venues.js: each part is one draw however many are planted). Credits: garden/CREDITS.md.
+
+## Ringside seating (31 Dec 2026)
+
+Ian: "around the ring itself we need seating and some small urns with fountain grass." Ten curved teak benches on steel frames (ringside.js) stand 2 m off the slab's edge, two to each gap between the cages. They flank the floodlight masts and face the ring, with their backs to the deck. Small stone urns (the garden's urn, its flowers left out) stand at the bench ends, holding fountain grass drawn in code: arching blades, dark green paling to straw, with soft pinkish plumes. It goes with the ring into every venue. The walker steps round the benches and urns.

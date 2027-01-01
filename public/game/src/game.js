@@ -21,6 +21,7 @@ import { makeFX } from './fx.js';
 import { makeDaylight } from './daylight.js';
 import { DRILLS, starsFor, totalStars, rankOf, drillName } from './drills.js';
 import { makeAvatar } from './avatar.js';
+import { makeRingside } from './ringside.js';
 const BALLS = 10;
 // the shared boards: the scores worker's address once it is set up (hoopdreams1/tools/scores-worker); empty keeps scores on the device only
 const BOARD_URL = '';
@@ -90,6 +91,16 @@ export async function start(host, ui) {
   const sun = new THREE.DirectionalLight(0xffffff, 2.4); sun.position.set(-22, 40, 26); sun.castShadow = true; sun.shadow.bias = -0.0004;
   sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -30, right: 30, top: 30, bottom: -30, near: 1, far: 130 }); scene.add(sun);
   scene.add(slab());
+  /* ringside seating and urns of fountain grass, in the gaps between the cages (ringside.js); the urns are the garden's */
+  const ringside = makeRingside(scene, (urnPos, setGrass) => {
+    new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).load('garden/urn.glb', gl => {
+      const parts = []; gl.scene.updateMatrixWorld(true); const box = new THREE.Box3();
+      gl.scene.traverse(o => { if (o.isMesh && !/flower/i.test(o.name) && !/flower/i.test(o.material.name || '')) { parts.push(o); box.expandByObject(o); } });
+      const H = 0.62, k = H / (box.max.y - box.min.y), M = new THREE.Matrix4(), S = new THREE.Matrix4(), T = new THREE.Matrix4().makeTranslation(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2);
+      for (const part of parts) { const im = new THREE.InstancedMesh(part.geometry, part.material, urnPos.length); im.castShadow = true;
+        urnPos.forEach((p, i) => { S.makeRotationY(i * 1.3).scale(new THREE.Vector3(k, k, k)); M.makeTranslation(p.x, 0, p.z).multiply(S).multiply(T).multiply(part.matrixWorld); im.setMatrixAt(i, M); });
+        ringside.group.add(im); }
+      setGrass(H * 0.92); }, undefined, e => console.log('[hoop dreams] no urns: ' + e.message)); });
   const groundMat = new THREE.MeshStandardMaterial({ color: 0x6f9a55, roughness: 1 });
   const ground = new THREE.Mesh(new THREE.CircleGeometry(390, 64), groundMat); ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
   const groundRect = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), groundMat); groundRect.rotation.x = -Math.PI / 2; groundRect.receiveShadow = true; groundRect.visible = false; scene.add(groundRect);
@@ -151,7 +162,7 @@ export async function start(host, ui) {
   let athletes = null;
   if (pbuf) try {
     const pg = await loader.parseAsync(pbuf, ''); athletes = makeAthletes(scene, pg, CAGES, ORDER);
-    if (moves) try { avatar = makeAvatar(scene, pg, moves, CAGES, ORDER, gl.scene, Object.values(athletes).map(x => x.base)); } catch (e) { console.warn('[game] avatar did not load', e); avatar = null; }
+    if (moves) try { avatar = makeAvatar(scene, pg, moves, CAGES, ORDER, gl.scene, Object.values(athletes).map(x => x.base).concat(ringside.spots)); } catch (e) { console.warn('[game] avatar did not load', e); avatar = null; }
     gl.scene.traverse(o => { if (o.isMesh && /__(player|racket)$/.test(o.name)) o.visible = false; });
   } catch (e) { console.warn('[game] players did not load', e); athletes = null; }
 
