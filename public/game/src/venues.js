@@ -164,18 +164,56 @@ function plant(ctx, file, list, opt = {}) {
 
 /* ---------------------------------------------------------------- the cruise ship */
 function ship(ctx) {
-  const g = ctx.group; ctx.sky(0x3f7fc8, 0xf2d7b0, 0xffc58a); ctx.light({ hemi: 1.1, hemiSky: 0xcfe2ff, hemiGround: 0x6a7f99, sun: 2.6, sunColor: 0xffe1b8, sunPos: [-40, 28, -30], fog: [0xd9cfc0, 160, 900], exposure: 1.02 }); paintedSky(ctx);
+  const g = ctx.group; ctx.sky(0x3f7fc8, 0xf2d7b0, 0xffc58a); ctx.light({ hemi: 1.1, hemiSky: 0xcfe2ff, hemiGround: 0x6a7f99, sun: 2.6, sunColor: 0xffe1b8, sunPos: [-40, 28, -30], fog: [0xd9cfc0, 300, 1750], exposure: 1.02 }); paintedSky(ctx);
   const W = 72, L = 150, deckY = 0; ctx.far = 2600;   // the sea runs out to the horizon
   // teak deck
   ctx.ground(0xb78a5c, canvasTex(512, 512, (q, w, h) => { q.fillStyle = '#b5885a'; q.fillRect(0, 0, w, h);
     for (let y = 0; y < h; y += 16) { q.fillStyle = `rgba(${120 + rnd() * 40},${80 + rnd() * 30},${45 + rnd() * 20},.35)`; q.fillRect(0, y, w, 14); q.fillStyle = 'rgba(40,28,18,.8)'; q.fillRect(0, y + 14, w, 2); }
     for (let i = 0; i < 60; i++) { q.fillStyle = 'rgba(40,28,18,.6)'; q.fillRect(rnd() * w, Math.floor(rnd() * 32) * 16, 2, 14); } }, [40, 70]), 0.0, { w: W, l: L });
-  // the hull, white over blue, down to the sea
+  /* ---- the hull (1 Jan 2027, Ian: "let's work on the cruiser we are on"). The sports deck is the top of a real cruise
+     ship now: the hull falls 40 m to the sea, its sides flaring out to the deck and its bow raked forward, twelve decks of
+     balconies down the sides, two rows of portholes below them, a gold line and the navy boot-topping at the water.
+     The bow itself is solid white with its hawse pipes. The hull is lofted from the deck's outline to a narrower,
+     shorter waterline. */
   const white = new THREE.MeshStandardMaterial({ color: 0xf4f4f2, roughness: 0.5 }), navy = new THREE.MeshStandardMaterial({ color: 0x1d2f55, roughness: 0.5 });
   const hullShape = new THREE.Shape(); hullShape.moveTo(-W / 2, -L / 2 + 10); hullShape.lineTo(-W / 2, L / 2 - 6); hullShape.quadraticCurveTo(-W / 2, L / 2, -W / 2 + 6, L / 2); hullShape.lineTo(W / 2 - 6, L / 2);
   hullShape.quadraticCurveTo(W / 2, L / 2, W / 2, L / 2 - 6); hullShape.lineTo(W / 2, -L / 2 + 10); hullShape.quadraticCurveTo(W / 2, -L / 2 - 20, 0, -L / 2 - 46); hullShape.quadraticCurveTo(-W / 2, -L / 2 - 20, -W / 2, -L / 2 + 10);
-  const up = new THREE.Mesh(new THREE.ExtrudeGeometry(hullShape, { depth: 9, bevelEnabled: false }), white); up.rotation.x = Math.PI / 2; up.position.y = -0.05; g.add(up);
-  const low = new THREE.Mesh(new THREE.ExtrudeGeometry(hullShape, { depth: 9, bevelEnabled: false }), navy); low.rotation.x = Math.PI / 2; low.position.y = -9.05; g.add(low);
+  const SEA = -40, HULLN = 480, top = hullShape.getSpacedPoints(HULLN);
+  const waterAt = p => { const bow = Math.max(0, (-L / 2 + 10 - p.y) / 56);   // the waterline: 4% narrower, and the bow drawn back (raked) up to 14 m
+    return new THREE.Vector2(p.x * (0.955 - bow * 0.25), p.y + bow * bow * 14 + (p.y > L / 2 - 8 ? -1.5 : 0)); };
+  const bay = 6;   // one balcony bay across
+  const sideTex = canvasTex(256, 1024, (q, w, h) => { const Y = y => h - (y + 40) / 40 * h;   // y in metres from the sea (-40) to the deck (0)
+    q.fillStyle = '#f4f4f2'; q.fillRect(0, 0, w, h);
+    q.fillStyle = '#1d2f55'; q.fillRect(0, Y(-36.2), w, h - Y(-36.2));   // the boot-topping
+    q.fillStyle = '#c9a24a'; q.fillRect(0, Y(-35.6), w, Y(-35.9) - Y(-35.6) + 3);   // the gold line
+    q.fillStyle = '#20374f'; for (const yy of [-33.6, -31.2]) for (let x = 20; x < w; x += 64) { q.beginPath(); q.arc(x, Y(yy), 7, 0, 7); q.fill(); q.beginPath(); q.arc(x + 32, Y(yy), 7, 0, 7); q.fill(); }
+    for (let d = 0; d < 9; d++) { const y0 = -28.6 + d * 2.95, yt = Y(y0 + 2.5), yb = Y(y0);
+      q.fillStyle = '#2b4a63'; q.fillRect(0, yt, w, yb - yt);                                           // the balcony doors
+      q.fillStyle = 'rgba(160,205,230,.55)'; q.fillRect(0, Y(y0 + 1.05), w, Y(y0) - Y(y0 + 1.05));     // the glass balustrade
+      q.fillStyle = '#f4f4f2'; q.fillRect(0, Y(y0 + 1.1), w, 4); q.fillRect(0, yb - 5, w, 6);          // its rail and the slab
+      q.fillStyle = '#eceae4'; q.fillRect(0, yt, 10, yb - yt); q.fillRect(w / 2 - 5, yt, 10, yb - yt); } // the partitions
+    q.fillStyle = '#1d2f55'; q.fillRect(0, Y(-1.6), w, 6); });
+  sideTex.wrapS = THREE.RepeatWrapping;
+  const bowTex = canvasTex(256, 1024, (q, w, h) => { const Y = y => h - (y + 40) / 40 * h; q.fillStyle = '#f4f4f2'; q.fillRect(0, 0, w, h);
+    q.fillStyle = '#1d2f55'; q.fillRect(0, Y(-36.2), w, h - Y(-36.2)); q.fillStyle = '#c9a24a'; q.fillRect(0, Y(-35.6), w, Y(-35.9) - Y(-35.6) + 3); q.fillStyle = '#1d2f55'; q.fillRect(0, Y(-1.6), w, 6); });
+  bowTex.wrapS = THREE.RepeatWrapping;
+  { const pos = [], uv = [], idx = [], groups = [[], []]; let run = 0;
+    const BOWZ = -L / 2 + 8;
+    for (let i = 0; i <= HULLN; i++) { const p = top[i % HULLN], w = waterAt(p); if (i) run += Math.hypot(p.x - top[i - 1].x, p.y - top[(i - 1) % HULLN].y);
+      pos.push(p.x, 0, p.y, w.x, SEA, w.y, w.x, SEA - 8, w.y); uv.push(run / bay, 1, run / bay, 0, run / bay, -0.2); }
+    for (let i = 0; i < HULLN; i++) { const a = i * 3, b = (i + 1) * 3, bowQ = top[i].y < BOWZ && top[i + 1 === HULLN ? 0 : i + 1].y < BOWZ ? 1 : 0;
+      groups[bowQ].push(a, b, a + 1, b, b + 1, a + 1, a + 1, b + 1, a + 2, b + 1, b + 2, a + 2); }
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setIndex([...groups[0], ...groups[1]]); geo.addGroup(0, groups[0].length, 0); geo.addGroup(groups[0].length, groups[1].length, 1); geo.computeVertexNormals();
+    const hull = new THREE.Mesh(geo, [new THREE.MeshStandardMaterial({ map: sideTex, roughness: 0.45, side: THREE.DoubleSide }), new THREE.MeshStandardMaterial({ map: bowTex, roughness: 0.45, side: THREE.DoubleSide })]);
+    hull.castShadow = true; hull.receiveShadow = true; g.add(hull);
+    // the hawse pipes either side of the stem, and the name on the bow
+    const hawse = new THREE.MeshStandardMaterial({ color: 0x1a1d22, roughness: 0.6 });
+    for (const sx of [-1, 1]) { const zz = -L / 2 - 30, x0 = waterAt(new THREE.Vector2(0, zz)).x; const ring = new THREE.Mesh(new THREE.CircleGeometry(0.9, 18), hawse); const p = top.reduce((b, q) => (Math.sign(q.x) === sx && Math.abs(q.y - zz) < Math.abs(b.y - zz) ? q : b), top[0]);
+      ring.position.set(p.x * 0.985, -9, p.y + 0.5); ring.lookAt(p.x * 3, -9, p.y - 2); g.add(ring); }
+    const name = canvasTex(1024, 128, (q, w, h) => { q.fillStyle = '#1d2f55'; q.font = 'bold 86px Georgia, serif'; q.textAlign = 'center'; q.textBaseline = 'middle'; q.fillText('HOOP DREAMS', w / 2, h / 2 + 4); });
+    for (const sx of [-1, 1]) { const zz = -L / 2 - 6, p = top.reduce((b, q) => (Math.sign(q.x) === sx && Math.abs(q.y - zz) < Math.abs(b.y - zz) ? q : b), top[0]);
+      const nm = new THREE.Mesh(new THREE.PlaneGeometry(16, 2), new THREE.MeshBasicMaterial({ map: name, transparent: true })); nm.position.set(p.x + sx * 0.6, -3.6, p.y); nm.rotation.y = sx * Math.PI / 2 * 1.0 + (sx > 0 ? 0.32 : -0.32); g.add(nm); } }
   // the bow deck (beyond the teak) in white
   const bowDeck = new THREE.Mesh(new THREE.ShapeGeometry(hullShape), new THREE.MeshStandardMaterial({ color: 0xe7e4de, roughness: 0.8, side: THREE.DoubleSide })); bowDeck.rotation.x = Math.PI / 2; bowDeck.position.y = -0.03; bowDeck.receiveShadow = true; g.add(bowDeck);
   // rails all round
@@ -183,15 +221,60 @@ function ship(ctx) {
   const pts = hullShape.getSpacedPoints(160); const rp = pts.map(p => new THREE.Vector3(p.x, 1.1, p.y));
   const railTube = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(rp, true), 400, 0.05, 6, true), railM); g.add(railTube);
   for (let i = 0; i < rp.length; i += 2) { const post = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.1, 6), railM); post.position.set(rp[i].x, 0.55, rp[i].z); g.add(post); }
-  // the superstructure aft: decks of cabins with windows, the bridge, the funnel
-  const winTex = canvasTex(256, 64, (q, w, h) => { q.fillStyle = '#f4f4f2'; q.fillRect(0, 0, w, h); q.fillStyle = '#29465f'; for (let x = 6; x < w; x += 22) q.fillRect(x, 20, 14, 24); }, [12, 1]);
-  for (let d = 0; d < 5; d++) { const ww = W - 4 - d * 3, dd = 38 - d * 4, b = new THREE.Mesh(new THREE.BoxGeometry(ww, 3.2, dd), [white, white, white, white, new THREE.MeshStandardMaterial({ map: winTex }), new THREE.MeshStandardMaterial({ map: winTex })]);
-    b.position.set(0, 1.6 + d * 3.2, L / 2 - 4 - dd / 2); b.castShadow = true; b.receiveShadow = true; g.add(b); }
-  const funnel = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 4.2, 12, 24), new THREE.MeshStandardMaterial({ color: 0xc8323c })); funnel.position.set(0, 22, L / 2 - 22); funnel.scale.z = 1.5; funnel.castShadow = true; g.add(funnel);
-  const cap = new THREE.Mesh(new THREE.CylinderGeometry(3.45, 3.45, 2.2, 24), new THREE.MeshStandardMaterial({ color: 0x15181c })); cap.position.set(0, 27.4, L / 2 - 22); cap.scale.z = 1.5; g.add(cap);
-  // lifeboats along each side, a pool forward, sun loungers
-  const boat = new THREE.MeshStandardMaterial({ color: 0xf28a1e, roughness: 0.5 });
-  for (const sx of [-1, 1]) for (let i = 0; i < 6; i++) { const b = new THREE.Mesh(new THREE.CapsuleGeometry(1.1, 6, 6, 12), boat); b.rotation.x = Math.PI / 2; b.position.set(sx * (W / 2 + 0.9), 4.2, L / 2 - 12 - i * 9); g.add(b); }
+  /* ---- the superstructure aft: a glass-fronted lounge on the sports deck looking forward over the ring, four decks of
+     cabins stepping back above it with a terrace in front of each, the bridge on top with its wraparound windows and
+     wings out over both sides, the radar mast, and a raked red funnel with its hood and the HOOP DREAMS logo. */
+  { const Z1 = L / 2 - 1.5, tierM = (tex) => [new THREE.MeshStandardMaterial({ color: 0xf4f4f2, roughness: 0.5 }), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.4 })];
+    const winTex = canvasTex(256, 128, (q, w, h) => { q.fillStyle = '#f4f4f2'; q.fillRect(0, 0, w, h); q.fillStyle = '#27445c'; q.fillRect(0, 28, w, 66); q.fillStyle = 'rgba(170,210,235,.6)'; q.fillRect(0, 70, w, 24);
+      q.fillStyle = '#f4f4f2'; for (let x = 0; x < w; x += 64) q.fillRect(x, 28, 6, 66); q.fillRect(0, 94, w, 5); }, null);
+    winTex.wrapS = winTex.wrapT = THREE.RepeatWrapping; winTex.repeat.set(1 / 6, 1 / 3.2);
+    const glassTex = canvasTex(256, 256, (q, w, h) => { const gr = q.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#3e6683'); gr.addColorStop(1, '#1f3b52'); q.fillStyle = gr; q.fillRect(0, 0, w, h);
+      q.fillStyle = 'rgba(255,255,255,.15)'; q.fillRect(0, 20, w, 30); q.fillStyle = '#e8e8e4'; for (let x = 0; x < w; x += 64) q.fillRect(x, 0, 5, h); q.fillRect(0, 0, w, 10); q.fillRect(0, h - 10, w, 10); }, null);
+    glassTex.wrapS = glassTex.wrapT = THREE.RepeatWrapping; glassTex.repeat.set(1 / 4, 1 / 4.6);
+    const tier = (w, zf, y0, h, tex, bulge = 6) => { const s = new THREE.Shape(); s.moveTo(-w / 2, Z1); s.lineTo(-w / 2, zf + bulge); s.quadraticCurveTo(-w / 2, zf, 0, zf); s.quadraticCurveTo(w / 2, zf, w / 2, zf + bulge); s.lineTo(w / 2, Z1); s.lineTo(-w / 2, Z1);
+      const geo = new THREE.ExtrudeGeometry(s, { depth: h, bevelEnabled: false, curveSegments: 16 }); geo.rotateX(Math.PI / 2); geo.translate(0, y0 + h, 0);
+      const m = new THREE.Mesh(geo, tierM(tex)); m.castShadow = true; m.receiveShadow = true; g.add(m);
+      const lip = new THREE.Mesh(new THREE.ExtrudeGeometry(s, { depth: 0.25, bevelEnabled: false, curveSegments: 16 }).rotateX(Math.PI / 2).translate(0, y0 + h + 0.25, 0).scale(1.02, 1, 1), white); g.add(lip); return s; };
+    tier(W - 6, 36, 0, 4.6, glassTex, 8);                       // the lounge, glass all round, looking over the ring
+    for (let d = 0; d < 4; d++) tier(W - 10 - d * 6, 40 + d * 3.2, 4.85 + d * 3.45, 3.2, winTex, 6);
+    // terrace rails along each step
+    for (let d = 0; d < 4; d++) { const w = W - 6 - d * 6 + 0.2, zf = 36 + d * 3.2 - 0.3, y = 4.85 + d * 3.45 + 1.05;
+      const c = new THREE.QuadraticBezierCurve3(new THREE.Vector3(-w / 2, y, zf + 6), new THREE.Vector3(0, y, zf - 6), new THREE.Vector3(w / 2, y, zf + 6));
+      g.add(new THREE.Mesh(new THREE.TubeGeometry(c, 40, 0.05, 6, false), railM)); }
+    // the bridge: a deck of dark wraparound windows, its wings reaching out past both sides
+    const bY = 4.85 + 4 * 3.45, bridgeTex = canvasTex(256, 128, (q, w, h) => { q.fillStyle = '#f4f4f2'; q.fillRect(0, 0, w, h); q.fillStyle = '#16232f'; q.fillRect(0, 30, w, 56); q.fillStyle = '#f4f4f2'; for (let x = 0; x < w; x += 42) q.fillRect(x, 30, 4, 56); }, null);
+    bridgeTex.wrapS = bridgeTex.wrapT = THREE.RepeatWrapping; bridgeTex.repeat.set(1 / 4, 1 / 3.2);
+    tier(30, 53, bY, 3.2, bridgeTex, 4);
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(W + 4, 3.0, 5), white); wing.position.set(0, bY + 1.5, 56); wing.castShadow = true; g.add(wing);
+    const paneM = new THREE.MeshStandardMaterial({ color: 0x16232f, roughness: 0.15, metalness: 0.4 });
+    for (const dz of [-2.52, 2.52]) { const band = new THREE.Mesh(new THREE.BoxGeometry(W + 3.6, 1.3, 0.05), paneM); band.position.set(0, bY + 1.7, 56 + dz); g.add(band); }
+    for (const sx of [-1, 1]) { const end = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.3, 4.6), paneM); end.position.set(sx * (W / 2 + 2.02), bY + 1.7, 56); g.add(end); }
+    const wingTop = new THREE.Mesh(new THREE.BoxGeometry(W + 4.4, 0.3, 5.4), white); wingTop.position.set(0, bY + 3.1, 56); g.add(wingTop);
+    // the radar mast
+    const mastM = new THREE.MeshStandardMaterial({ color: 0xe8e8e4, roughness: 0.4, metalness: 0.3 });
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.6, 9, 10), mastM); mast.position.set(0, bY + 3.2 + 4.5, 60); g.add(mast);
+    const yard = new THREE.Mesh(new THREE.BoxGeometry(8, 0.3, 0.3), mastM); yard.position.set(0, bY + 10.5, 60); g.add(yard);
+    for (const sx of [-1, 1]) { const dome = new THREE.Mesh(new THREE.SphereGeometry(1.1, 16, 12), mastM); dome.position.set(sx * 3.2, bY + 11.6, 60); g.add(dome); }
+    const radar = new THREE.Mesh(new THREE.BoxGeometry(5, 0.3, 0.6), new THREE.MeshStandardMaterial({ color: 0x222222 })); radar.position.set(0, bY + 12.7, 60); g.add(radar);
+    ctx.onUpdate((dt) => { radar.rotation.y += dt * 1.6; });
+    // the funnel: an elliptical stack raked aft, red with a white band and the logo, its black top and a flared hood
+    const logo = canvasTex(1024, 256, (q, w, h) => { q.fillStyle = '#c8323c'; q.fillRect(0, 0, w, h); q.fillStyle = '#f4f4f2'; q.fillRect(0, 18, w, 14); q.fillRect(0, h - 32, w, 14);
+      q.font = 'bold 74px system-ui, sans-serif'; q.textAlign = 'center'; q.textBaseline = 'middle'; for (const cx of [w * 0.25, w * 0.75]) { q.fillText('HOOP DREAMS', cx, h / 2); } });
+    logo.wrapS = THREE.RepeatWrapping; logo.offset.x = 0.125;   // each name centred on a side of the stack
+    const fun = new THREE.Group(); fun.position.set(0, bY + 3.2, 66); fun.rotation.x = 0.16; g.add(fun);
+    const stack = new THREE.Mesh(new THREE.CylinderGeometry(3.6, 4.6, 13, 32, 1, false), [new THREE.MeshStandardMaterial({ map: logo, roughness: 0.4 }), new THREE.MeshStandardMaterial({ color: 0xc8323c }), new THREE.MeshStandardMaterial({ color: 0xc8323c })]);
+    stack.scale.z = 1.7; stack.position.y = 6.5; stack.castShadow = true; fun.add(stack);
+    const black = new THREE.MeshStandardMaterial({ color: 0x15181c, roughness: 0.6 });
+    const topB = new THREE.Mesh(new THREE.CylinderGeometry(3.65, 3.6, 2, 32), black); topB.scale.z = 1.7; topB.position.y = 14; fun.add(topB);
+    const hood = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 3.7, 0.6, 32), black); hood.scale.z = 1.75; hood.position.y = 15.2; fun.add(hood);
+    for (const sx of [-0.8, 0.8]) { const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 2.6, 12), black); pipe.position.set(sx, 16.4, 0.6); fun.add(pipe); }
+  }
+  // the lifeboats: eight a side, in their davits halfway down the hull, under the promenade
+  const boat = new THREE.MeshStandardMaterial({ color: 0xf28a1e, roughness: 0.5 }), boatTop = new THREE.MeshStandardMaterial({ color: 0xf4f4f2, roughness: 0.5 }), davM = new THREE.MeshStandardMaterial({ color: 0xdedcd6, roughness: 0.5 });
+  for (const sx of [-1, 1]) for (let i = 0; i < 8; i++) { const z = 52 - i * 11, xo = sx * (W / 2 * 0.99 + 1.6);
+    const b = new THREE.Mesh(new THREE.CapsuleGeometry(1.5, 7, 6, 12), boat); b.rotation.x = Math.PI / 2; b.scale.set(1, 1, 0.75); b.position.set(xo, -17, z); g.add(b);
+    const c = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.9, 7.6), boatTop); c.position.set(xo, -15.9, z); g.add(c);
+    for (const dz of [-3.4, 3.4]) { const d = new THREE.Mesh(new THREE.BoxGeometry(0.4, 3.2, 0.4), davM); d.position.set(sx * (W / 2 * 0.99 + 0.5), -15, z + dz); g.add(d); } }
   const pool = new THREE.Mesh(new THREE.BoxGeometry(14, 0.3, 22), new THREE.MeshStandardMaterial({ color: 0x3fb7d8, roughness: 0.1, metalness: 0.2 })); pool.position.set(0, 0.16, -50); g.add(pool);
   const poolRim = new THREE.Mesh(new THREE.BoxGeometry(15.4, 0.28, 23.4), white); poolRim.position.set(0, 0.12, -50); g.add(poolRim);
   const lounge = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 }), towel = new THREE.MeshStandardMaterial({ color: 0x2e7fb8 });
@@ -202,11 +285,32 @@ function ship(ctx) {
     uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { t: { value: 0 }, deep: { value: new THREE.Color(0x1b4f7a) }, shallow: { value: new THREE.Color(0x3d86b0) }, sun: { value: new THREE.Color(0xffe3b5) } }]),
     vertexShader: '#include <fog_pars_vertex>\nvarying vec3 wp; void main(){ vec4 w = modelMatrix*vec4(position,1.); wp = w.xyz; vec4 mvPosition = viewMatrix*w; gl_Position = projectionMatrix*mvPosition; \n#include <fog_vertex>\n}',
     fragmentShader: '#include <fog_pars_fragment>\nuniform float t; uniform vec3 deep; uniform vec3 shallow; uniform vec3 sun; varying vec3 wp; void main(){ float w = sin(wp.x*.08+t*.9)*.5+sin(wp.z*.11-t*1.3)*.5+sin((wp.x+wp.z)*.23+t*1.7)*.25; vec3 c = mix(deep, shallow, .5+.25*w); float d = length(wp.xz); float glint = pow(max(0.,w),6.)*smoothstep(200.,40.,abs(wp.x+wp.z*0.6+d*0.2-60.))*0.0; gl_FragColor = vec4(c + sun*glint,1.); \n#include <fog_fragment>\n}' }));
-  sea.rotation.x = -Math.PI / 2; sea.position.y = -12; g.add(sea);
+  sea.rotation.x = -Math.PI / 2; sea.position.y = SEA; g.add(sea);
   ctx.onUpdate((dt, t) => { sea.material.uniforms.t.value = t; });
-  // a far coastline
-  const land = new THREE.MeshStandardMaterial({ color: 0x6f8a78, roughness: 1 });
-  for (let i = 0; i < 9; i++) { const h = 30 + rnd() * 60, m = new THREE.Mesh(new THREE.ConeGeometry(60 + rnd() * 60, h, 7), land); const a = 0.7 + i * 0.12; m.position.set(Math.cos(a) * 1100, -12 + h / 2 - 8, Math.sin(a) * 1100); g.add(m); }
+  /* ---- the bow wave and the wake: foam drawn on the sea, a white bone in the ship's teeth and a long spreading V of
+     churned water astern, moving with the ship's way */
+  { const foam = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, fog: true, uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { t: { value: 0 } }]),
+      vertexShader: '#include <fog_pars_vertex>\nvarying vec2 q; void main(){ q = position.xy; vec4 mvPosition = modelViewMatrix*vec4(position,1.); gl_Position = projectionMatrix*mvPosition;\n#include <fog_vertex>\n}',
+      fragmentShader: `#include <fog_pars_fragment>
+        uniform float t; varying vec2 q;
+        float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
+        void main(){ float z = q.y, x = abs(q.x);   // the plane's y runs astern from the stern (0) to 900 m
+          float spread = 14.0 + z * 0.24, band = 5.0 + z * 0.05;
+          float edge = smoothstep(band, 0.0, abs(x - spread));                                   // the two arms of the V
+          float core = smoothstep(16.0 + z * 0.04, 2.0, x) * exp(-z / 320.0);                      // the churned lane straight astern
+          float churn = n(vec2(q.x * 0.9, z * 0.35 - t * 1.6)) * 0.55 + n(vec2(q.x * 2.6, z * 1.1 - t * 3.1)) * 0.3 + n(vec2(q.x * 6.0, z * 3.0)) * 0.15;
+          float a = (edge * 0.8 + core) * smoothstep(0.42, 0.78, churn) * exp(-z / 480.0);
+          a *= smoothstep(0.5, 0.42, abs(q.x) / 700.0) * smoothstep(900.0, 700.0, z);             // never the plane's own edge
+          gl_FragColor = vec4(vec3(0.95, 0.97, 1.0), clamp(a, 0., 0.7));
+        #include <fog_fragment>
+        }` });
+    const wk = new THREE.Mesh(new THREE.PlaneGeometry(700, 900, 1, 1).translate(0, 450, 0), foam); wk.rotation.set(-Math.PI / 2, 0, Math.PI); wk.position.set(0, SEA + 0.05, L / 2 - 3); g.add(wk);   // turned so it trails astern
+    const bowM = foam.clone(); bowM.uniforms = foam.uniforms;
+    const bw = new THREE.Mesh(new THREE.PlaneGeometry(480, 260, 1, 1).translate(0, 130, 0), new THREE.ShaderMaterial({ transparent: true, depthWrite: false, fog: true, uniforms: foam.uniforms, vertexShader: foam.vertexShader,
+      fragmentShader: foam.fragmentShader.replace('float spread = 14.0 + z * 0.24, band = 5.0 + z * 0.05;', 'float spread = 2.0 + z * 1.6, band = 3.0 + z * 0.12;').replace('exp(-z / 480.0)', 'exp(-z / 70.0)').replace('* exp(-z / 320.0);', '* 0.0;').replace('abs(q.x) / 700.0', 'abs(q.x) / 480.0').replace('smoothstep(900.0, 700.0, z)', 'smoothstep(260.0, 180.0, z)') }));
+    const stem = waterAt(new THREE.Vector2(0, -L / 2 - 46)); bw.rotation.set(-Math.PI / 2, 0, Math.PI); bw.position.set(0, SEA + 0.06, stem.y + 2); g.add(bw);
+    ctx.onUpdate((dt, t) => { foam.uniforms.t.value = t; }); }
   /* ---- the garden on the edge of the ship (31 Dec 2026, Ian: "build out the deck a little more, in a rooftop garden
      style ... orange trees, planters, double railings, on the edge of the ship"). A timber planter runs all along the rail
      from the stern deckhouse round the bow, orange trees in it with shrubs between, and a second railing on its deck side,
